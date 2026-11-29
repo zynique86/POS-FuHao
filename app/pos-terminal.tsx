@@ -15,13 +15,17 @@ import {
   type ShopSettings,
 } from '@/lib/types';
 import { findCategory, sortByCategoryOrder, useMenuCategories } from '@/lib/categories';
+import {
+  addonPrice, addonTag, modifierName, modifierOptionText,
+  platePrice, shareDiscount, shareOptionText, ADDONS_PER_PAX,
+} from '@/lib/modifiers';
 
 type CartLine = {
   key: string;         // unique per line (so two lines of same item stay distinct)
   item: MenuItem;
   qty: number;
-  unitPrice: number;   // resolved price for this line (hot vs cold for drinks)
-  options: string[];   // e.g. ['No pork', 'Extra sauce']
+  unitPrice: number;   // resolved price for ONE item: base (hot vs cold for drinks) + modifier add-ons
+  options: string[];   // e.g. ['No pork', 'Add prawn 虾 (+RM1.00)']
   note: string;        // free text
 };
 type ExistingLine = {
@@ -727,7 +731,7 @@ function CartPanel({
                     </p>
                   )}
                   {l.options.length > 0 && (
-                    <p className="text-[10px] text-[var(--gold-600)] font-semibold mt-0.5 truncate">
+                    <p className="text-[10px] text-[var(--gold-600)] font-semibold mt-0.5 break-words">
                       {l.options.join(', ')}
                     </p>
                   )}
@@ -827,18 +831,31 @@ function ItemOptionsModal({
   onAdd: (line: CartLine) => void;
 }) {
   const [qty, setQty] = useState(1);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Chosen modifiers, by their index in item.options_available.
+  const [selected, setSelected] = useState<Set<number>>(new Set());
   const [note, setNote] = useState('');
   // Drinks with a cold price get a Hot/Cold choice (defaults to Hot).
   const hasHotCold = item.price_cold != null;
   const [temp, setTemp] = useState<'hot' | 'cold'>('hot');
-  const unitPrice = hasHotCold && temp === 'cold' ? (item.price_cold as number) : item.price;
+  const basePrice = Number(hasHotCold && temp === 'cold' ? item.price_cold : item.price);
+  const mods = Array.isArray(item.options_available) ? item.options_available : [];
+  // Picked modifiers in menu order, so the saved text is stable.
+  const chosen = mods.filter((_, idx) => selected.has(idx));
+  const addonTotal = chosen.reduce((s, m) => s + addonPrice(m), 0);
+  // Shared plate ("cook as pax"): one plate for `pax` people, each paying
+  // base − share discount.  pax 1 = a normal plate at full price.
+  const discount = shareDiscount(item);
+  const [pax, setPax] = useState(1);
+  const sharing = discount > 0 && pax > 1;
+  const perPax = Math.round(((Math.max(0, basePrice - discount)) + (ADDONS_PER_PAX ? addonTotal : 0)) * 100) / 100;
+  // Unit price for ONE plate = base + add-ons, or the shared-plate total.
+  const unitPrice = platePrice(basePrice, addonTotal, discount > 0 ? pax : 1, discount);
 
-  function toggle(label: string) {
+  function toggle(idx: number) {
     setSelected((prev) => {
       const next = new Set(prev);
-      if (next.has(label)) next.delete(label);
-      else next.add(label);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
       return next;
     });
   }
@@ -850,7 +867,12 @@ function ItemOptionsModal({
       item,
       qty,
       unitPrice,
-      options: [...(tempLabel ? [tempLabel] : []), ...selected],
+      options: [
+        // Shared plate first so the kitchen sees the portion size straight away.
+        ...(sharing ? [shareOptionText(pax, perPax)] : []),
+        ...(tempLabel ? [tempLabel] : []),
+        ...chosen.map(modifierOptionText),
+      ],
       note: note.trim(),
     };
     onAdd(line);
@@ -891,19 +913,48 @@ function ItemOptionsModal({
         </>
       )}
 
-      {item.options_available && item.options_available.length > 0 && (
+      {discount > 0 && (
+        <>
+          <p className="block text-xs uppercase tracking-widest text-[var(--ink-500)] mb-1 font-semibold">
+            One plate to share?
+          </p>
+          <p className="text-xs text-[var(--ink-500)] mb-2">
+            Cooked in one plate for several people. Each pax pays RM {Math.max(0, basePrice - discount).toFixed(2)}
+            {' '}(RM {discount.toFixed(2)} less). For separate plates, leave this on &ldquo;Own plate&rdquo; and change Quantity.
+          </p>
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-4">
+            {[1, 2, 3, 4, 5, 6].map((n) => (
+              <button
+                key={n}
+                onClick={() => setPax(n)}
+                className={`py-2.5 rounded-xl text-sm font-bold transition ${
+                  pax === n
+                    ? 'text-white'
+                    : 'bg-[var(--cream-100)] text-[var(--ink-700)] border border-[var(--ink-200)] hover:border-[var(--brand-400)]'
+                }`}
+                style={pax === n ? { background: 'linear-gradient(135deg, var(--brand-600), var(--brand-800))' } : undefined}
+              >
+                {n === 1 ? 'Own plate' : `${n} pax`}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      {mods.length > 0 && (
         <>
           <p className="block text-xs uppercase tracking-widest text-[var(--ink-500)] mb-2 font-semibold">
             Modifiers
           </p>
           <div className="flex flex-wrap gap-2 mb-4">
-            {item.options_available.map((o, idx) => {
-              const label = o.label_zh ? `${o.label} ${o.label_zh}` : o.label;
-              const active = selected.has(label);
+            {mods.map((o, idx) => {
+              const active = selected.has(idx);
+              const tag = addonTag(o);
               return (
                 <button
                   key={`${o.label}-${idx}`}
-                  onClick={() => toggle(label)}
+                  onClick={() => toggle(idx)}
+                  title={modifierName(o)}
                   className={`px-3 py-1.5 rounded-full text-xs font-bold transition ${
                     active
                       ? 'text-white'
@@ -919,6 +970,11 @@ function ItemOptionsModal({
                 >
                   {o.label}
                   {o.label_zh && <span> · {o.label_zh}</span>}
+                  {tag && (
+                    <span className={`ml-1.5 font-mono ${active ? 'text-white' : 'text-[var(--brand-700)]'}`}>
+                      {tag}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -939,7 +995,7 @@ function ItemOptionsModal({
 
       <div className="flex items-center gap-3 mb-4 bg-[var(--cream-100)] rounded-xl p-2">
         <span className="text-xs uppercase tracking-widest text-[var(--ink-500)] font-semibold pl-2">
-          Quantity
+          {sharing ? 'Plates' : 'Quantity'}
         </span>
         <button
           onClick={() => setQty(Math.max(1, qty - 1))}
@@ -955,6 +1011,27 @@ function ItemOptionsModal({
           +
         </button>
       </div>
+
+      {sharing ? (
+        <div className="mb-3 px-3 py-2 rounded-xl bg-[var(--cream-100)] text-sm text-[var(--ink-700)] flex justify-between gap-2">
+          <span>
+            1 plate for {pax} pax · RM {perPax.toFixed(2)} × {pax}
+            {addonTotal > 0 && !ADDONS_PER_PAX && ` + add-ons RM ${addonTotal.toFixed(2)}`}
+          </span>
+          <span className="font-mono font-bold text-[var(--brand-700)]">
+            RM {unitPrice.toFixed(2)} / plate
+          </span>
+        </div>
+      ) : addonTotal > 0 && (
+        <div className="mb-3 px-3 py-2 rounded-xl bg-[var(--cream-100)] text-sm text-[var(--ink-700)] flex justify-between gap-2">
+          <span>
+            RM {basePrice.toFixed(2)} + add-ons RM {addonTotal.toFixed(2)}
+          </span>
+          <span className="font-mono font-bold text-[var(--brand-700)]">
+            RM {unitPrice.toFixed(2)} each
+          </span>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-2">
         <SecondaryBtn onClick={onCancel}>Cancel</SecondaryBtn>

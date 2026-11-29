@@ -9,6 +9,7 @@ import { supabase } from '@/lib/supabase';
 import { fulfillRestock, listPendingRestock } from '@/lib/restock';
 import { loadCategories } from '@/lib/categories';
 import { stationForCategory, type OrderItem, type RestockRequest, type PrintStation } from '@/lib/types';
+import { stripAddonPrices } from '@/lib/modifiers';
 
 type OrderRow = {
   id: number;
@@ -363,7 +364,7 @@ export default function StationDisplay({
                                      color: '#1c1917',
                                    }}>
                                 <span>⚠</span>
-                                <span>{item.options}</span>
+                                <span>{stripAddonPrices(item.options)}</span>
                               </div>
                             )}
                             {item.note && (

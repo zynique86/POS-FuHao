@@ -16,8 +16,15 @@ const {
 // Same 4-space gutter as kitchen.js — see the note there.
 const GUTTER = '    ';
 
+// Priced modifiers are saved as "Add prawn 虾 (+RM1.00)".  Kitchen and bar
+// tickets never show money, so drop the "(+RM…)" tag (and a shared
+// plate's "(RM7.50 x 2)") before printing.
+function stripAddonPrice(text) {
+  return String(text ?? '').replace(/\s*\(\+?\s*RM\s*\d[^)]*\)/gi, '').trim();
+}
+
 function modifierLine(raw) {
-  const text = String(raw ?? '').trim();
+  const text = stripAddonPrice(raw);
   if (!text) return null;
   return `${GUTTER}*** MOD: ${text.toUpperCase()} ***`;
 }

@@ -7,6 +7,9 @@
 export type ItemModifier = {
   label: string;     // English
   label_zh: string;  // Chinese (may be empty)
+  // Add-on price in RM added to the item's price when this modifier is
+  // picked (e.g. "Add prawn" +1.00).  Missing or 0 = free modifier.
+  price?: number;
 };
 
 export type MenuItem = {
@@ -21,6 +24,11 @@ export type MenuItem = {
   is_available: boolean;             // owner-controlled: is this on the menu at all
   temporarily_disabled: boolean;     // sold-out / paused for today only
   station: PrintStation;
+  // Shared plate ("cook as pax"): RM taken off the price for EACH person when
+  // one plate is cooked for several people to share.  0 / missing = the item
+  // can't be ordered as a shared plate.  Column added by
+  // migrations/share_plate.sql; older databases simply don't return it.
+  share_discount?: number;
 };
 
 // Where a print job lands. Kitchen and bar are prep stations;
@@ -102,7 +110,8 @@ export type OrderItem = {
   name_zh_snapshot: string | null;
   qty: number;
   price_at_time: number;
-  options: string | null;   // comma-separated modifier chips
+  options: string | null;   // comma-separated modifier chips; priced ones end in "(+RM1.00)"
+  // price_at_time is the UNIT price including any modifier add-ons.
   note: string | null;      // free-text kitchen note
   kitchen_status: string;
   voided_at: string | null;

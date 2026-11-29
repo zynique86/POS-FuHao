@@ -1084,6 +1084,11 @@ function OrderMenuModal({
                 {i.name_zh_snapshot && (
                   <span className="text-[var(--ink-400)]"> · {i.name_zh_snapshot}</span>
                 )}
+                {i.options && (
+                  <span className="block text-[11px] text-[var(--gold-600)] font-semibold truncate">
+                    {i.options}
+                  </span>
+                )}
               </span>
               <span className="font-mono w-20 text-right">
                 RM {(Number(i.price_at_time) * i.qty).toFixed(2)}
