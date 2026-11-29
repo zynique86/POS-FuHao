@@ -19,6 +19,7 @@ const { createClient } = require('@supabase/supabase-js');
 const iconv = require('iconv-lite');
 const { createDriver } = require('./drivers');
 const layouts = require('./layouts');
+const { orderView, isTakeawayOrder } = require('./layouts/order-type');
 
 // ---------------------------------------------------------------------------
 // Keep the service alive no matter what.
@@ -226,6 +227,7 @@ function itemView(i) {
     options: i.options,
     note: i.note,
     priceAtTime: i.price_at_time,
+    takeaway: i.takeaway === true,
   };
 }
 
@@ -367,12 +369,7 @@ async function handleKitchen(job, station) {
   const entries = layout.build({
     headerLabel: station === 'bar' ? '[BAR ORDER]' : '[KITCHEN TICKET]',
     stationLabel: STATION_LABELS[station] || station.toUpperCase(),
-    order: {
-      id: order.id,
-      table: order.table_number,
-      type: order.order_type || 'Dine-In',
-      server: order.taken_by_name,
-    },
+    order: orderView(order),
     items: items.map(itemView),
     tz: BUSINESS_TZ,
     now: new Date(),
@@ -396,6 +393,10 @@ async function handleOrderSummary(job, station) {
     shopName: settings.shop_name,
     shopNameZh: settings.shop_name_zh,
     tableNumber: order.table_number,
+    // "Table 5" or "TAKE AWAY #3 · Ali" for the customer copy header.
+    tableLabel: isTakeawayOrder(order)
+      ? `TAKE AWAY #${order.takeaway_no ?? order.id}${order.customer_name ? ` ${order.customer_name}` : ''}`
+      : `Table ${order.table_number}`,
     orderId: order.id,
     when: new Date().toLocaleString('en-MY'),
     takenByName: order.taken_by_name,
@@ -439,12 +440,7 @@ async function handleReceipt(job, station) {
       phone: settings.phone,
       taxId: settings.tax_id,
     },
-    order: {
-      id: order.id,
-      table: order.table_number,
-      type: order.order_type || 'Dine-In',
-      server: order.taken_by_name,
-    },
+    order: orderView(order),
     items: items.map(itemView),
     totals: {
       subtotal,

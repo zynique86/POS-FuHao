@@ -20,6 +20,10 @@ type Draft = {
   sst_pct: string;
   service_charge_pct: string;
   round_to_5_sen: boolean;
+  takeaway_drink_fee: string;
+  // false until migrations/takeaway.sql adds the column — then the field
+  // is hidden and left out of the save so other settings still save.
+  has_takeaway_fee: boolean;
 };
 
 export default function AdminSettingsPage() {
@@ -43,6 +47,8 @@ export default function AdminSettingsPage() {
         sst_pct: String(s.sst_pct),
         service_charge_pct: String(s.service_charge_pct),
         round_to_5_sen: s.round_to_5_sen,
+        takeaway_drink_fee: Number(s.takeaway_drink_fee ?? 0).toFixed(2),
+        has_takeaway_fee: s.takeaway_drink_fee !== undefined,
       });
     });
   }, []);
@@ -69,6 +75,9 @@ export default function AdminSettingsPage() {
       sst_pct: clampPct(draft.sst_pct),
       service_charge_pct: clampPct(draft.service_charge_pct),
       round_to_5_sen: draft.round_to_5_sen,
+      ...(draft.has_takeaway_fee
+        ? { takeaway_drink_fee: Math.min(20, Math.max(0, Math.round((Number(draft.takeaway_drink_fee) || 0) * 100) / 100)) }
+        : {}),
       updated_at: new Date().toISOString(),
     };
     const { error } = await supabase.from('shop_settings').update(patch).eq('id', 1);
@@ -205,6 +214,24 @@ export default function AdminSettingsPage() {
               6% for F&amp;B if you cross the SST threshold. Otherwise 0.
             </span>
           </Field>
+
+          {draft.has_takeaway_fee && (
+            <Field label="Take away drink packaging (RM per drink)">
+              <input
+                type="number"
+                step="0.10"
+                min="0"
+                max="20"
+                inputMode="decimal"
+                value={draft.takeaway_drink_fee}
+                onChange={(e) => setDraft({ ...draft, takeaway_drink_fee: e.target.value })}
+                className="w-full px-4 py-3 border border-[var(--ink-200)] rounded-xl font-mono focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)]"
+              />
+              <span className="text-xs text-[var(--ink-400)]">
+                Added to every drink packed to take away (cup / bag). 0 = no charge. Take away orders never pay service charge.
+              </span>
+            </Field>
+          )}
 
           <label className="flex items-center gap-2 mb-5 text-sm text-[var(--ink-800)] cursor-pointer">
             <input

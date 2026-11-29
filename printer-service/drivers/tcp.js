@@ -156,12 +156,13 @@ function create(config) {
   // ---------- CUSTOMER COPY (no prices) -------------------------------------
   async function printOrderSummary(summary) {
     const { shopName, shopNameZh, tableNumber, orderId, when, takenByName, items } = summary;
+    const tableLabel = summary.tableLabel || `Table ${tableNumber}`;
     const lines = [
       centerText(shopName, width),
       ...(hasRealName(shopNameZh) ? [centerText(shopNameZh, width)] : []),
       centerText('CUSTOMER COPY / 顧客聯', width),
       '-'.repeat(width),
-      padRow(`Table ${tableNumber}`, `Order #${orderId}`, width),
+      padRow(tableLabel, `Order #${orderId}`, width),
       when,
       '-'.repeat(width),
     ];
@@ -190,7 +191,7 @@ function create(config) {
     printer.drawLine();
 
     printer.alignLeft();
-    printer.leftRight(`Table ${tableNumber}`, `Order #${orderId}`);
+    printer.leftRight(tableLabel, `Order #${orderId}`);
     printer.println(when);
     if (hasRealName(takenByName)) printer.println(`Served by: ${takenByName}`);
     printer.drawLine();

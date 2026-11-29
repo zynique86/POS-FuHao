@@ -113,7 +113,8 @@ function build(data) {
   // label pushes past WIDTH on 80mm; abbreviate to "Order:" so a 4-digit
   // id still fits with margin to spare.
   out.push(twoCol(`Receipt #: ${rcpt}`, `Order: ${orderType}`, WIDTH));
-  out.push(twoCol(`Server: ${server}`, `Table: ${table}`, WIDTH));
+  out.push(twoCol(`Server: ${server}`, order.takeaway ? `Take away: #${order.takeawayNo}` : `Table: ${table}`, WIDTH));
+  if (order.takeaway && hasText(order.customer)) out.push(`Customer: ${order.customer}`);
   out.push({ rule: '-' });
 
   // --- Item column header -------------------------------------------------

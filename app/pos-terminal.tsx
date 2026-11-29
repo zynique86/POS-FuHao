@@ -21,6 +21,17 @@ import {
   addonPrice, addonTag, modifierName, modifierOptionText,
   platePrice, shareDiscount, shareOptionText, ADDONS_PER_PAX,
 } from '@/lib/modifiers';
+import { pricingSettingsFor, takeawayFeeFor, TAKEAWAY_TAG } from '@/lib/order-type';
+
+// Dine-in = a table.  Take away = a customer with no table; the order is
+// called by its daily number (#1, #2, …) and optional name.
+type Mode = 'dine_in' | 'takeaway';
+type OpenTakeaway = {
+  id: number;
+  takeaway_no: number | null;
+  customer_name: string | null;
+  total: number;
+};
 
 type CartLine = {
   key: string;         // unique per line (so two lines of same item stay distinct)
@@ -33,6 +44,9 @@ type CartLine = {
   // is then a stand-in built from what the waiter typed; it is sent with
   // menu_item_id = null and prints at its category's printer.
   custom?: boolean;
+  // Pack this item to take away (dine-in tables only — on a take away
+  // order every item is packed).
+  takeaway?: boolean;
 };
 type ExistingLine = {
   id: number;
@@ -44,8 +58,15 @@ type ExistingLine = {
   options: string | null;
   note: string | null;
   kitchen_status: string;
+  takeaway: boolean;
 };
-type ExistingOrder = { id: number; discount: number; lines: ExistingLine[] };
+type ExistingOrder = {
+  id: number;
+  discount: number;
+  takeaway_no: number | null;
+  customer_name: string | null;
+  lines: ExistingLine[];
+};
 
 export default function POSTerminal({
   items: initialItems,
@@ -57,7 +78,17 @@ export default function POSTerminal({
   const [items, setItems] = useState<MenuItem[]>(initialItems);
   const settings = useSettings(initialSettings);
 
+  const [mode, setMode] = useState<Mode>('dine_in');
   const [tableNo, setTableNo] = useState<number>(1);
+  // Take away: which open take away order to add to (null = a new one),
+  // plus the optional name / phone for a new one.
+  const [takeawayOrderId, setTakeawayOrderId] = useState<number | null>(null);
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [openTakeaways, setOpenTakeaways] = useState<OpenTakeaway[]>([]);
+  // Has the take away database update (migrations/takeaway.sql) been run?
+  // null = still checking.
+  const [takeawayReady, setTakeawayReady] = useState<boolean | null>(null);
   const [existing, setExisting] = useState<ExistingOrder | null>(null);
   const [cart, setCart] = useState<CartLine[]>([]);
   // Category filter for faster ordering — 'all' shows every category.
@@ -93,31 +124,85 @@ export default function POSTerminal({
     };
   }, []);
 
-  // Load existing open order for this table
+  // Open (unpaid) take away orders — so staff can add to one, and so the
+  // take away columns' presence tells us the database update has run.
+  useEffect(() => {
+    let mounted = true;
+    async function loadTakeaways() {
+      const { data, error } = await supabase
+        .from('orders')
+        .select('id, takeaway_no, customer_name, total')
+        .eq('order_type', 'takeaway')
+        .is('paid_at', null)
+        .in('status', ['open', 'closed'])
+        .order('created_at', { ascending: true });
+      if (!mounted) return;
+      if (error) {
+        // Column missing = migrations/takeaway.sql not run yet.
+        setTakeawayReady(false);
+        setOpenTakeaways([]);
+        return;
+      }
+      setTakeawayReady(true);
+      const list = (data ?? []).map((o) => ({ ...o, total: Number(o.total) || 0 })) as OpenTakeaway[];
+      setOpenTakeaways(list);
+      // The chosen order was paid / removed meanwhile → back to "New".
+      setTakeawayOrderId((cur) => (cur != null && !list.some((o) => o.id === cur) ? null : cur));
+    }
+    loadTakeaways();
+    const channel = supabase
+      .channel('pos-takeaways')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => loadTakeaways())
+      .subscribe();
+    return () => {
+      mounted = false;
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
+  // Load the existing open order this cart adds to: the table's open order
+  // (dine-in) or the chosen take away order.
   useEffect(() => {
     let mounted = true;
     async function loadExisting() {
-      const { data: orders } = await supabase
-        .from('orders')
-        .select('id, discount')
-        .eq('table_number', tableNo)
-        .is('paid_at', null)
-        .in('status', ['open', 'closed'])
-        .order('created_at', { ascending: false })
-        .limit(1);
+      let order: { id: number; discount: number; takeaway_no?: number | null; customer_name?: string | null } | undefined;
+      if (mode === 'dine_in') {
+        // Take away orders have no table_number, so they never match here.
+        const { data: orders } = await supabase
+          .from('orders')
+          .select('*')
+          .eq('table_number', tableNo)
+          .is('paid_at', null)
+          .in('status', ['open', 'closed'])
+          .order('created_at', { ascending: false })
+          .limit(1);
+        order = orders?.[0];
+      } else if (takeawayOrderId != null) {
+        const { data: orders } = await supabase
+          .from('orders')
+          .select('*')
+          .eq('id', takeawayOrderId)
+          .is('paid_at', null)
+          .in('status', ['open', 'closed'])
+          .limit(1);
+        order = orders?.[0];
+      }
       if (!mounted) return;
-      const order = orders?.[0];
       if (!order) return setExisting(null);
 
+      // select('*') so older databases without the take away column still load.
       const { data: rows } = await supabase
         .from('order_items')
-        .select('id, menu_item_id, name_snapshot, name_zh_snapshot, qty, price_at_time, options, note, kitchen_status, voided_at')
+        .select('*')
         .eq('order_id', order.id)
         .is('voided_at', null)
         .order('id');
+      if (!mounted) return;
       setExisting({
         id: order.id,
         discount: Number(order.discount) || 0,
+        takeaway_no: order.takeaway_no ?? null,
+        customer_name: order.customer_name ?? null,
         lines: (rows ?? []).map((r) => ({
           id: r.id,
           menu_item_id: r.menu_item_id,
@@ -128,13 +213,14 @@ export default function POSTerminal({
           options: r.options,
           note: r.note,
           kitchen_status: r.kitchen_status,
+          takeaway: r.takeaway === true,
         })),
       });
     }
     loadExisting();
 
     const channel = supabase
-      .channel(`pos-table-${tableNo}`)
+      .channel(`pos-${mode}-${mode === 'dine_in' ? tableNo : takeawayOrderId ?? 'new'}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'order_items' }, () => loadExisting())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => loadExisting())
       .subscribe();
@@ -142,7 +228,7 @@ export default function POSTerminal({
       mounted = false;
       supabase.removeChannel(channel);
     };
-  }, [tableNo]);
+  }, [mode, tableNo, takeawayOrderId]);
 
   // Items visible after station + category filters — grouped for display.
   const visibleItems = useMemo(
@@ -220,6 +306,7 @@ export default function POSTerminal({
       if (isPlain) {
         const existing = prev.find(
           (l) => !l.custom && l.item.id === line.item.id && l.options.length === 0 && !l.note.trim()
+            && !!l.takeaway === !!line.takeaway
         );
         if (existing) {
           return prev.map((l) =>
@@ -239,14 +326,34 @@ export default function POSTerminal({
   function addOne(key: string) {
     setCart((prev) => prev.map((l) => (l.key === key ? { ...l, qty: l.qty + 1 } : l)));
   }
+  // Dine-in: flip "pack this item to take away" on a cart line.
+  function toggleTakeaway(key: string) {
+    setCart((prev) => prev.map((l) => (l.key === key ? { ...l, takeaway: !l.takeaway } : l)));
+  }
+
+  function switchMode(next: Mode) {
+    if (next === mode) return;
+    // Lines packed for a table make no sense on a take away order and the
+    // other way round, so start a fresh cart.
+    if (cart.length > 0 && !confirm('Switching clears the items not sent yet. Continue?')) return;
+    setMode(next);
+    setCart([]);
+    setFlash(null);
+  }
 
   // Totals
   const existingSub = existing
     ? sumLines(existing.lines.map((l) => ({ qty: l.qty, price: l.price })))
     : 0;
-  const newSub = sumLines(cart.map((l) => ({ qty: l.qty, price: l.unitPrice })));
+  // Packaging charge for packed drinks (Admin > Settings), per drink.
+  const packed = (l: CartLine) => mode === 'takeaway' || !!l.takeaway;
+  const feeOf = (l: CartLine) => takeawayFeeFor(l.item.category, packed(l), settings);
+  const lineUnit = (l: CartLine) => Math.round((l.unitPrice + feeOf(l)) * 100) / 100;
+  const newSub = sumLines(cart.map((l) => ({ qty: l.qty, price: lineUnit(l) })));
   const runningSub = existingSub + newSub;
-  const breakdown = computeBreakdown(runningSub, settings, existing?.discount ?? 0);
+  // Take away orders carry no service charge (table service only).
+  const pricing = pricingSettingsFor(settings, mode);
+  const breakdown = computeBreakdown(runningSub, pricing, existing?.discount ?? 0);
   const newCount = cart.reduce((s, l) => s + l.qty, 0);
 
   // Send — one atomic RPC that inserts (or appends to) the order, writes
@@ -258,6 +365,14 @@ export default function POSTerminal({
   // table (seeded by migrations/send_order_rpc.sql).
   async function sendOrder() {
     if (cart.length === 0) return;
+    const needsTakeawayDb = mode === 'takeaway' || cart.some((l) => l.takeaway);
+    if (needsTakeawayDb && takeawayReady === false) {
+      alert(
+        'Take away needs a one-time database update (migrations/takeaway.sql). ' +
+        'Ask the admin to run it, then try again.'
+      );
+      return;
+    }
     setSending(true);
     try {
       // Record which signed-in user is sending THIS ticket so Kitchen,
@@ -268,21 +383,34 @@ export default function POSTerminal({
       // writes the discounted total back on resend/append (otherwise the
       // discount silently drops; see PR #2).
       const existingDiscount = existing?.discount ?? 0;
-      const b = computeBreakdown(runningSub, settings, existingDiscount);
+      const b = computeBreakdown(runningSub, pricing, existingDiscount);
       const lines = cart.map((l) => ({
         menu_item_id: l.custom ? null : l.item.id,
         category: l.item.category || 'Other',
         is_custom: l.custom === true,
         name_snapshot: l.item.name_en,
         name_zh_snapshot: l.item.name_zh,
-        price_at_time: l.unitPrice,
-        options: l.options.length > 0 ? l.options.join(', ') : null,
+        price_at_time: lineUnit(l),
+        options: (() => {
+          const fee = feeOf(l);
+          const opts = [
+            // Dine-in packed item: the tag reaches the customer copy and
+            // receipt even on a printer service that predates take away.
+            ...(mode === 'dine_in' && l.takeaway ? [TAKEAWAY_TAG] : []),
+            ...l.options,
+            ...(fee > 0 ? [`Packaging (+RM${fee.toFixed(2)})`] : []),
+          ];
+          return opts.length > 0 ? opts.join(', ') : null;
+        })(),
         note: l.note.trim() || null,
         qty: l.qty,
+        // Only sent when set, so dine-in orders work the same on a
+        // database that hasn't had the take away update yet.
+        ...(mode === 'takeaway' || l.takeaway ? { takeaway: true } : {}),
       }));
 
       const { data, error } = await supabase.rpc('send_order', {
-        p_table_number: tableNo,
+        p_table_number: mode === 'dine_in' ? tableNo : null,
         p_items: lines,
         p_subtotal: b.subtotal,
         p_service_charge: b.service_charge,
@@ -292,6 +420,14 @@ export default function POSTerminal({
         p_discount: existingDiscount,
         p_taken_by_email: me.email,
         p_taken_by_name: me.name,
+        ...(mode === 'takeaway'
+          ? {
+              p_order_type: 'takeaway',
+              p_order_id: takeawayOrderId,
+              p_customer_name: takeawayOrderId == null ? customerName.trim() || null : null,
+              p_customer_phone: takeawayOrderId == null ? customerPhone.trim() || null : null,
+            }
+          : {}),
       });
       if (error || !data) {
         alert('Could not send order: ' + (error?.message ?? 'unknown'));
@@ -301,13 +437,27 @@ export default function POSTerminal({
       // Routing to kitchen / bar / cashier printers, the per-station print
       // jobs and the orders-row totals (incl. discount) are all written
       // inside the send_order() RPC transaction. See migrations/send_order_rpc.sql.
-      const result = data as { order_id: number; existing: boolean };
+      const result = data as { order_id: number; existing: boolean; takeaway_no?: number | null };
       const orderId = result.order_id;
       const wasExisting = result.existing;
 
       setCart([]);
-      setFlash(wasExisting ? `✓ Added to Table ${tableNo}` : `✓ Order #${orderId} sent to kitchen`);
-      setTimeout(() => setFlash(null), 2600);
+      if (mode === 'takeaway') {
+        const no = result.takeaway_no ?? orderId;
+        setFlash(
+          wasExisting
+            ? `✓ Added to Take away #${no}`
+            : `✓ Take away #${no} sent to kitchen. Give the customer number ${no}.`
+        );
+        // Ready for the next customer.
+        setTakeawayOrderId(null);
+        setCustomerName('');
+        setCustomerPhone('');
+        setTimeout(() => setFlash(null), 6000);
+      } else {
+        setFlash(wasExisting ? `✓ Added to Table ${tableNo}` : `✓ Order #${orderId} sent to kitchen`);
+        setTimeout(() => setFlash(null), 2600);
+      }
     } finally {
       setSending(false);
     }
@@ -315,7 +465,25 @@ export default function POSTerminal({
 
   return (
     <main className="min-h-[calc(100vh-56px)] max-w-[1600px] mx-auto px-4 md:px-6 py-6">
-      <PageHeader tableNo={tableNo} onTable={(n) => { setTableNo(n); setCart([]); setFlash(null); }} />
+      <PageHeader
+        mode={mode}
+        onMode={switchMode}
+        tableNo={tableNo}
+        onTable={(n) => { setTableNo(n); setCart([]); setFlash(null); }}
+      />
+
+      {mode === 'takeaway' && (
+        <TakeawayBar
+          ready={takeawayReady}
+          openOrders={openTakeaways}
+          selectedId={takeawayOrderId}
+          onSelect={(id) => { setTakeawayOrderId(id); setFlash(null); }}
+          customerName={customerName}
+          customerPhone={customerPhone}
+          onCustomerName={setCustomerName}
+          onCustomerPhone={setCustomerPhone}
+        />
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_400px] gap-6 mt-6">
         <section className="min-w-0">
@@ -417,6 +585,7 @@ export default function POSTerminal({
         {optionsFor && (
           <ItemOptionsModal
             item={optionsFor}
+            allowTakeaway={mode === 'dine_in'}
             onCancel={() => setOptionsFor(null)}
             onAdd={(line) => {
               addLineToCart(line);
@@ -446,7 +615,12 @@ export default function POSTerminal({
              the bottom of the viewport for one-tap access. */}
         <aside id="cart-panel" className="lg:sticky lg:top-[76px] h-fit scroll-mt-24 pb-24 lg:pb-0">
           <CartPanel
+            mode={mode}
             tableNo={tableNo}
+            settingsForOrder={pricing}
+            onToggleTakeaway={toggleTakeaway}
+            lineUnit={lineUnit}
+            feeOf={feeOf}
             existing={existing}
             cart={cart}
             breakdown={breakdown}
@@ -486,9 +660,13 @@ export default function POSTerminal({
 // ─── page header ──────────────────────────────────────────────────────────
 
 function PageHeader({
+  mode,
+  onMode,
   tableNo,
   onTable,
 }: {
+  mode: Mode;
+  onMode: (m: Mode) => void;
   tableNo: number;
   onTable: (n: number) => void;
 }) {
@@ -502,29 +680,156 @@ function PageHeader({
           Take Order
         </h1>
       </div>
-      <div className="flex items-center gap-2 bg-white rounded-2xl p-2 pl-4 border border-[var(--ink-200)]"
-           style={{ boxShadow: 'var(--shadow-sm)' }}>
-        <span className="text-xs uppercase tracking-wider text-[var(--ink-500)]">Table</span>
-        <button
-          onClick={() => onTable(Math.max(1, tableNo - 1))}
-          className="w-9 h-9 rounded-lg bg-[var(--ink-100)] hover:bg-[var(--ink-200)] text-[var(--ink-700)] text-lg font-bold"
+      <div className="flex flex-wrap items-center gap-3">
+        {/* Dine-in (table) or take away (no table) */}
+        <div
+          role="tablist"
+          aria-label="Order type"
+          className="flex bg-white rounded-2xl p-1 border border-[var(--ink-200)]"
+          style={{ boxShadow: 'var(--shadow-sm)' }}
         >
-          −
-        </button>
-        <input
-          type="number"
-          min={1}
-          value={tableNo}
-          onChange={(e) => onTable(Math.max(1, Math.trunc(Number(e.target.value)) || 1))}
-          className="w-14 text-center font-mono text-2xl font-bold text-[var(--brand-700)] bg-transparent focus:outline-none"
-        />
-        <button
-          onClick={() => onTable(tableNo + 1)}
-          className="w-9 h-9 rounded-lg bg-[var(--ink-100)] hover:bg-[var(--ink-200)] text-[var(--ink-700)] text-lg font-bold"
-        >
-          +
-        </button>
+          {([
+            { k: 'dine_in' as const, label: '🍽️ Dine-in' },
+            { k: 'takeaway' as const, label: '🥡 Take away' },
+          ]).map((o) => (
+            <button
+              key={o.k}
+              role="tab"
+              aria-selected={mode === o.k}
+              onClick={() => onMode(o.k)}
+              className={`px-4 py-2.5 rounded-xl text-sm font-bold transition ${
+                mode === o.k ? 'text-white' : 'text-[var(--ink-700)] hover:bg-[var(--cream-100)]'
+              }`}
+              style={mode === o.k ? { background: 'linear-gradient(135deg, var(--brand-600), var(--brand-800))' } : undefined}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+        {mode === 'dine_in' && (
+          <div className="flex items-center gap-2 bg-white rounded-2xl p-2 pl-4 border border-[var(--ink-200)]"
+               style={{ boxShadow: 'var(--shadow-sm)' }}>
+            <span className="text-xs uppercase tracking-wider text-[var(--ink-500)]">Table</span>
+            <button
+              onClick={() => onTable(Math.max(1, tableNo - 1))}
+              className="w-9 h-9 rounded-lg bg-[var(--ink-100)] hover:bg-[var(--ink-200)] text-[var(--ink-700)] text-lg font-bold"
+            >
+              −
+            </button>
+            <input
+              type="number"
+              min={1}
+              value={tableNo}
+              onChange={(e) => onTable(Math.max(1, Math.trunc(Number(e.target.value)) || 1))}
+              className="w-14 text-center font-mono text-2xl font-bold text-[var(--brand-700)] bg-transparent focus:outline-none"
+            />
+            <button
+              onClick={() => onTable(tableNo + 1)}
+              className="w-9 h-9 rounded-lg bg-[var(--ink-100)] hover:bg-[var(--ink-200)] text-[var(--ink-700)] text-lg font-bold"
+            >
+              +
+            </button>
+          </div>
+        )}
       </div>
+    </div>
+  );
+}
+
+// ─── take away bar ────────────────────────────────────────────────────────
+
+// Pick "New take away" (with optional name / phone) or an open take away
+// order to add more items to.
+function TakeawayBar({
+  ready,
+  openOrders,
+  selectedId,
+  onSelect,
+  customerName,
+  customerPhone,
+  onCustomerName,
+  onCustomerPhone,
+}: {
+  ready: boolean | null;
+  openOrders: OpenTakeaway[];
+  selectedId: number | null;
+  onSelect: (id: number | null) => void;
+  customerName: string;
+  customerPhone: string;
+  onCustomerName: (v: string) => void;
+  onCustomerPhone: (v: string) => void;
+}) {
+  const inputCls =
+    'w-full px-3 py-2.5 border border-[var(--ink-200)] rounded-xl bg-white focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)]';
+  return (
+    <div
+      className="mt-4 bg-white rounded-2xl border border-[var(--ink-200)] p-4"
+      style={{ boxShadow: 'var(--shadow-sm)' }}
+    >
+      {ready === false && (
+        <p className="mb-3 px-3 py-2 rounded-xl bg-[var(--brand-50)] text-sm text-[var(--brand-700)] font-semibold">
+          Take away needs a one-time database update before orders can be sent. Ask the admin to run migrations/takeaway.sql.
+        </p>
+      )}
+      <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+        <button
+          onClick={() => onSelect(null)}
+          className={`shrink-0 px-4 py-2 rounded-full text-sm font-bold transition ${
+            selectedId == null
+              ? 'text-white'
+              : 'bg-white text-[var(--ink-700)] border border-[var(--ink-200)] hover:border-[var(--brand-400)]'
+          }`}
+          style={selectedId == null ? { background: 'linear-gradient(135deg, var(--brand-600), var(--brand-800))' } : undefined}
+        >
+          + New take away
+        </button>
+        {openOrders.map((o) => {
+          const active = selectedId === o.id;
+          return (
+            <button
+              key={o.id}
+              onClick={() => onSelect(o.id)}
+              title="Add more items to this take away order"
+              className={`shrink-0 px-4 py-2 rounded-full text-sm font-bold transition inline-flex items-center gap-1.5 ${
+                active
+                  ? 'bg-[var(--ink-900)] text-white'
+                  : 'bg-[var(--cream-100)] text-[var(--ink-700)] border border-[var(--ink-200)] hover:border-[var(--brand-400)]'
+              }`}
+            >
+              <span>🥡 #{o.takeaway_no ?? o.id}</span>
+              {o.customer_name && <span className="font-normal">{o.customer_name}</span>}
+              <span className={`font-mono text-[11px] ${active ? 'text-white/70' : 'text-[var(--ink-400)]'}`}>
+                RM {o.total.toFixed(2)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {selectedId == null ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">
+          <input
+            value={customerName}
+            maxLength={40}
+            onChange={(e) => onCustomerName(e.target.value)}
+            placeholder="Customer name (optional)"
+            aria-label="Customer name"
+            className={inputCls}
+          />
+          <input
+            value={customerPhone}
+            maxLength={20}
+            inputMode="tel"
+            onChange={(e) => onCustomerPhone(e.target.value)}
+            placeholder="Phone (optional, for phone orders)"
+            aria-label="Customer phone"
+            className={inputCls}
+          />
+        </div>
+      ) : (
+        <p className="mt-3 text-xs text-[var(--ink-500)]">
+          New items are added to this take away order and sent to the kitchen.
+        </p>
+      )}
     </div>
   );
 }
@@ -644,7 +949,12 @@ function CustomItemButton({ onAdd }: { onAdd: () => void }) {
 // ─── cart panel ───────────────────────────────────────────────────────────
 
 function CartPanel({
+  mode,
   tableNo,
+  settingsForOrder,
+  onToggleTakeaway,
+  lineUnit,
+  feeOf,
   existing,
   cart,
   breakdown,
@@ -657,7 +967,12 @@ function CartPanel({
   onSend,
   flash,
 }: {
+  mode: Mode;
   tableNo: number;
+  settingsForOrder: Pick<ShopSettings, 'service_charge_pct'>;
+  onToggleTakeaway: (key: string) => void;
+  lineUnit: (l: CartLine) => number;
+  feeOf: (l: CartLine) => number;
   existing: ExistingOrder | null;
   cart: CartLine[];
   breakdown: ReturnType<typeof computeBreakdown>;
@@ -684,19 +999,35 @@ function CartPanel({
         }}
       >
         <div className="flex items-baseline justify-between">
-          <div>
-            <p className="text-[10px] uppercase tracking-[0.25em] text-white/70">
-              Table
-            </p>
-            <p className="text-2xl font-bold">
-              {tableNo}
-              {existing && (
-                <span className="ml-2 text-xs font-normal text-white/70 font-mono">
-                  #{existing.id}
-                </span>
-              )}
-            </p>
-          </div>
+          {mode === 'dine_in' ? (
+            <div>
+              <p className="text-[10px] uppercase tracking-[0.25em] text-white/70">
+                Table
+              </p>
+              <p className="text-2xl font-bold">
+                {tableNo}
+                {existing && (
+                  <span className="ml-2 text-xs font-normal text-white/70 font-mono">
+                    #{existing.id}
+                  </span>
+                )}
+              </p>
+            </div>
+          ) : (
+            <div className="min-w-0">
+              <p className="text-[10px] uppercase tracking-[0.25em] text-white/70">
+                🥡 Take away
+              </p>
+              <p className="text-2xl font-bold truncate">
+                {existing ? `#${existing.takeaway_no ?? existing.id}` : 'New'}
+                {existing?.customer_name && (
+                  <span className="ml-2 text-sm font-normal text-white/80">
+                    {existing.customer_name}
+                  </span>
+                )}
+              </p>
+            </div>
+          )}
           <div className="text-right">
             <p className="text-[10px] uppercase tracking-[0.25em] text-white/70">Total</p>
             <p className="text-3xl font-bold font-mono">
@@ -711,7 +1042,7 @@ function CartPanel({
         {existing && existing.lines.length > 0 && (
           <>
             <p className="text-[10px] uppercase tracking-widest text-[var(--ink-400)] font-semibold mb-2">
-              On this table
+              {mode === 'dine_in' ? 'On this table' : 'Already ordered'}
             </p>
             <ul className="space-y-2 mb-4">
               {existing.lines.map((l) => {
@@ -788,6 +1119,24 @@ function CartPanel({
                       {l.options.join(', ')}
                     </p>
                   )}
+                  {feeOf(l) > 0 && (
+                    <p className="text-[10px] text-[var(--ink-500)] mt-0.5">
+                      + packaging RM {feeOf(l).toFixed(2)} each
+                    </p>
+                  )}
+                  {mode === 'dine_in' && (
+                    <button
+                      onClick={() => onToggleTakeaway(l.key)}
+                      aria-pressed={!!l.takeaway}
+                      className={`mt-1 text-[10px] px-2 py-1 rounded-full font-bold uppercase tracking-wider transition ${
+                        l.takeaway
+                          ? 'bg-[var(--gold-500)] text-black'
+                          : 'bg-white text-[var(--ink-500)] border border-[var(--ink-200)] hover:border-[var(--brand-400)]'
+                      }`}
+                    >
+                      🥡 {l.takeaway ? 'Take away' : 'Pack to take away'}
+                    </button>
+                  )}
                   {l.note && (
                     <p className="text-[10px] text-[var(--ink-500)] italic mt-0.5 truncate">
                       &ldquo;{l.note}&rdquo;
@@ -812,7 +1161,7 @@ function CartPanel({
                   </button>
                 </div>
                 <span className="font-mono w-16 text-right text-sm text-[var(--brand-700)] font-bold">
-                  RM {(l.unitPrice * l.qty).toFixed(2)}
+                  RM {(lineUnit(l) * l.qty).toFixed(2)}
                 </span>
               </li>
             ))}
@@ -824,7 +1173,7 @@ function CartPanel({
           <div className="text-sm space-y-1 border-t border-[var(--ink-100)] pt-4">
             <Row label="Subtotal" value={breakdown.subtotal} />
             {breakdown.service_charge > 0 && (
-              <Row label={`Service ${Number(settings.service_charge_pct)}%`} value={breakdown.service_charge} />
+              <Row label={`Service ${Number(settingsForOrder.service_charge_pct)}%`} value={breakdown.service_charge} />
             )}
             {breakdown.tax > 0 && (
               <Row label={`SST ${Number(settings.sst_pct)}%`} value={breakdown.tax} />
@@ -876,10 +1225,13 @@ function Row({ label, value }: { label: string; value: number }) {
 
 function ItemOptionsModal({
   item,
+  allowTakeaway,
   onCancel,
   onAdd,
 }: {
   item: MenuItem;
+  // Dine-in only: offer "pack this item to take away".
+  allowTakeaway: boolean;
   onCancel: () => void;
   onAdd: (line: CartLine) => void;
 }) {
@@ -887,6 +1239,7 @@ function ItemOptionsModal({
   // Chosen modifiers, by their index in item.options_available.
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [note, setNote] = useState('');
+  const [takeaway, setTakeaway] = useState(false);
   // Drinks with a cold price get a Hot/Cold choice (defaults to Hot).
   const hasHotCold = item.price_cold != null;
   const [temp, setTemp] = useState<'hot' | 'cold'>('hot');
@@ -927,6 +1280,7 @@ function ItemOptionsModal({
         ...chosen.map(modifierOptionText),
       ],
       note: note.trim(),
+      takeaway: allowTakeaway && takeaway,
     };
     onAdd(line);
   }
@@ -1033,6 +1387,21 @@ function ItemOptionsModal({
             })}
           </div>
         </>
+      )}
+
+      {allowTakeaway && (
+        <button
+          onClick={() => setTakeaway((v) => !v)}
+          aria-pressed={takeaway}
+          className={`w-full mb-4 py-3 rounded-xl text-sm font-bold transition flex items-center justify-center gap-2 ${
+            takeaway
+              ? 'bg-[var(--gold-500)] text-black'
+              : 'bg-[var(--cream-100)] text-[var(--ink-700)] border border-[var(--ink-200)] hover:border-[var(--brand-400)]'
+          }`}
+        >
+          <span>🥡</span>
+          <span>{takeaway ? 'Take away: pack this item ✓' : 'Take away (pack this item)'}</span>
+        </button>
       )}
 
       <label className="block text-xs uppercase tracking-widest text-[var(--ink-500)] mb-1.5 font-semibold">
@@ -1290,3 +1659,4 @@ function StatusBadge({ status }: { status: string }) {
     </span>
   );
 }
+
