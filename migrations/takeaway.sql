@@ -58,12 +58,23 @@ alter table public.shop_settings drop constraint if exists shop_settings_takeawa
 alter table public.shop_settings add constraint shop_settings_takeaway_drink_fee_check
   check (takeaway_drink_fee >= 0 and takeaway_drink_fee <= 20);
 
--- The old send_order() had 10 arguments.  Drop it so the new one (same
--- first 10 arguments + 4 optional ones) is the only version and calls are
--- never ambiguous.
-drop function if exists public.send_order(
-  integer, jsonb, numeric, numeric, numeric, numeric, numeric, text, text, numeric
-);
+-- The old send_order() had 10 arguments.  Move it out of the way (renamed,
+-- not dropped, and no longer callable by the app) so the new one (same
+-- first 10 arguments + 4 optional ones) is the only send_order and calls
+-- are never ambiguous.
+do $mig$
+begin
+  if to_regprocedure('public.send_order(integer,jsonb,numeric,numeric,numeric,numeric,numeric,text,text,numeric)') is not null
+     and to_regprocedure('public.send_order_before_takeaway(integer,jsonb,numeric,numeric,numeric,numeric,numeric,text,text,numeric)') is null then
+    alter function public.send_order(
+      integer, jsonb, numeric, numeric, numeric, numeric, numeric, text, text, numeric
+    ) rename to send_order_before_takeaway;
+    revoke execute on function public.send_order_before_takeaway(
+      integer, jsonb, numeric, numeric, numeric, numeric, numeric, text, text, numeric
+    ) from public, anon, authenticated;
+  end if;
+end
+$mig$;
 
 create or replace function public.send_order(
   p_table_number    integer,
