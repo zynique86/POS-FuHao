@@ -126,9 +126,19 @@ export type OrderItem = {
 
 export type OrderStatus = 'open' | 'closed' | 'paid' | 'void' | 'refunded';
 
+// 'dine_in' = eaten at a table (table_number set).
+// 'takeaway' = customer with no table: table_number is null and the order
+// is called by its daily take away number (takeaway_no) or customer name.
+export type OrderType = 'dine_in' | 'takeaway';
+
 export type Order = {
   id: number;
-  table_number: number;
+  table_number: number | null;   // null for take away orders
+  // Columns added by migrations/takeaway.sql; older rows/DBs omit them.
+  order_type?: OrderType;
+  takeaway_no?: number | null;   // 1, 2, 3 … restarts every business day
+  customer_name?: string | null;
+  customer_phone?: string | null;
   status: OrderStatus;
   subtotal: number;
   service_charge: number;
@@ -168,6 +178,9 @@ export type ShopSettings = {
   wifi_password?: string | null;
   receipt_thank_you?: string | null;
   receipt_come_again?: string | null;
+  // RM added to each drink packed to take away (cup / bag).  0 = no charge.
+  // Column added by migrations/takeaway.sql.
+  takeaway_drink_fee?: number;
   // Optional DuitNow merchant details — unset until the shop supplies them
   // in Admin > Settings. When any of these is missing the cashier screen
   // shows a decorative placeholder instead of generating an invalid QR.

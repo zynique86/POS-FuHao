@@ -95,7 +95,13 @@ function LogRow({ log }: { log: OrderLog }) {
         {log.action === 'change_table' ? (
           <span className="text-[var(--ink-500)] font-normal"> · Table {from} → {to}</span>
         ) : (
-          <span className="text-[var(--ink-500)] font-normal"> · Table {log.table_number ?? '—'}</span>
+          <span className="text-[var(--ink-500)] font-normal">
+            {log.table_number != null
+              ? ` · Table ${log.table_number}`
+              : log.details?.order_type === 'takeaway'
+              ? ` · Take away${log.details?.takeaway_no != null ? ` #${String(log.details.takeaway_no)}` : ''}`
+              : ' · Table —'}
+          </span>
         )}
       </p>
       {(log.action === 'remove_item' || log.action === 'custom_item') && itemName && (

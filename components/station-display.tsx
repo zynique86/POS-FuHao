@@ -10,13 +10,18 @@ import { fulfillRestock, listPendingRestock } from '@/lib/restock';
 import { loadCategories } from '@/lib/categories';
 import { stationForCategory, type OrderItem, type RestockRequest, type PrintStation } from '@/lib/types';
 import { stripAddonPrices } from '@/lib/modifiers';
+import { isTakeaway, takeawayNumber } from '@/lib/order-type';
 
 type OrderRow = {
   id: number;
-  table_number: number;
+  table_number: number | null;
   status: string;
   created_at: string;
   taken_by_name: string | null;
+  // Take away columns (migrations/takeaway.sql) — missing on older DBs.
+  order_type?: 'dine_in' | 'takeaway';
+  takeaway_no?: number | null;
+  customer_name?: string | null;
 };
 type OrderWithItems = OrderRow & { items: OrderItem[] };
 
@@ -71,7 +76,8 @@ export default function StationDisplay({
     async function load() {
       const { data: orderRows } = await supabase
         .from('orders')
-        .select('id, table_number, status, created_at, taken_by_name')
+        // '*' so older databases without the take away columns still load.
+        .select('*')
         .eq('status', 'open')
         .order('created_at', { ascending: true });
       if (!orderRows) return;
@@ -327,9 +333,25 @@ export default function StationDisplay({
                       : theme.headerBg,
                   }}
                 >
-                  <div>
-                    <p className="text-[10px] uppercase tracking-widest text-white/60">Table</p>
-                    <p className="text-2xl font-bold">{order.table_number}</p>
+                  <div className="min-w-0">
+                    {isTakeaway(order) ? (
+                      <>
+                        <p className="inline-block text-[11px] uppercase tracking-widest font-black px-2 py-0.5 rounded bg-[var(--gold-400)] text-black">
+                          🥡 Take away
+                        </p>
+                        <p className="text-2xl font-bold mt-0.5">
+                          {takeawayNumber(order)}
+                          {order.customer_name && (
+                            <span className="ml-2 text-sm font-semibold text-white/80">{order.customer_name}</span>
+                          )}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-[10px] uppercase tracking-widest text-white/60">Table</p>
+                        <p className="text-2xl font-bold">{order.table_number}</p>
+                      </>
+                    )}
                     {order.taken_by_name && (
                       <p className="text-[10px] text-white/70 mt-0.5">
                         by <b className="text-white/90">{order.taken_by_name}</b>
