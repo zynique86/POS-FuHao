@@ -121,3 +121,13 @@ export function useMenuCategories(): MenuCategory[] {
   }, []);
   return list;
 }
+
+// Menu items in the admin-set order (menu_items.position, low first), ties
+// and databases without the column falling back to the order added (id).
+// Sorted here rather than in the query so the app still works before
+// migrations/menu_item_order.sql has run.
+export function sortMenuItems<T extends { id: number; position?: number | null }>(items: T[]): T[] {
+  return [...items].sort(
+    (a, b) => (Number(a.position) || 0) - (Number(b.position) || 0) || a.id - b.id
+  );
+}

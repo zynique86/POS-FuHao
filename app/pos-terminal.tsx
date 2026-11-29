@@ -16,7 +16,7 @@ import {
   type PrintStation,
   type ShopSettings,
 } from '@/lib/types';
-import { findCategory, sortByCategoryOrder, useMenuCategories } from '@/lib/categories';
+import { findCategory, sortByCategoryOrder, sortMenuItems, useMenuCategories } from '@/lib/categories';
 import {
   addonPrice, addonTag, modifierName, modifierOptionText,
   platePrice, shareDiscount, shareOptionText, ADDONS_PER_PAX,
@@ -233,7 +233,7 @@ export default function POSTerminal({
   // Items visible after station + category filters — grouped for display.
   const visibleItems = useMemo(
     () =>
-      items
+      sortMenuItems(items)
         // Hide items that the owner marked "off menu" (is_available = false)
         // or that the shop toggled "sold out today" (temporarily_disabled = true).
         .filter((i) => i.is_available !== false && i.temporarily_disabled !== true)
