@@ -24,6 +24,11 @@ export type MenuItem = {
   is_available: boolean;             // owner-controlled: is this on the menu at all
   temporarily_disabled: boolean;     // sold-out / paused for today only
   station: PrintStation;
+  // Shared plate ("cook as pax"): RM taken off the price for EACH person when
+  // one plate is cooked for several people to share.  0 / missing = the item
+  // can't be ordered as a shared plate.  Column added by
+  // migrations/share_plate.sql; older databases simply don't return it.
+  share_discount?: number;
 };
 
 // Where a print job lands. Kitchen and bar are prep stations;

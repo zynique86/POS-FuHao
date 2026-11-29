@@ -15,7 +15,10 @@ import {
   type ShopSettings,
 } from '@/lib/types';
 import { findCategory, sortByCategoryOrder, useMenuCategories } from '@/lib/categories';
-import { addonPrice, addonTag, modifierName, modifierOptionText } from '@/lib/modifiers';
+import {
+  addonPrice, addonTag, modifierName, modifierOptionText,
+  platePrice, shareDiscount, shareOptionText, ADDONS_PER_PAX,
+} from '@/lib/modifiers';
 
 type CartLine = {
   key: string;         // unique per line (so two lines of same item stay distinct)
@@ -839,8 +842,14 @@ function ItemOptionsModal({
   // Picked modifiers in menu order, so the saved text is stable.
   const chosen = mods.filter((_, idx) => selected.has(idx));
   const addonTotal = chosen.reduce((s, m) => s + addonPrice(m), 0);
-  // Unit price for one item = base + every picked add-on, rounded to sen.
-  const unitPrice = Math.round((basePrice + addonTotal) * 100) / 100;
+  // Shared plate ("cook as pax"): one plate for `pax` people, each paying
+  // base − share discount.  pax 1 = a normal plate at full price.
+  const discount = shareDiscount(item);
+  const [pax, setPax] = useState(1);
+  const sharing = discount > 0 && pax > 1;
+  const perPax = Math.round(((Math.max(0, basePrice - discount)) + (ADDONS_PER_PAX ? addonTotal : 0)) * 100) / 100;
+  // Unit price for ONE plate = base + add-ons, or the shared-plate total.
+  const unitPrice = platePrice(basePrice, addonTotal, discount > 0 ? pax : 1, discount);
 
   function toggle(idx: number) {
     setSelected((prev) => {
@@ -858,7 +867,12 @@ function ItemOptionsModal({
       item,
       qty,
       unitPrice,
-      options: [...(tempLabel ? [tempLabel] : []), ...chosen.map(modifierOptionText)],
+      options: [
+        // Shared plate first so the kitchen sees the portion size straight away.
+        ...(sharing ? [shareOptionText(pax, perPax)] : []),
+        ...(tempLabel ? [tempLabel] : []),
+        ...chosen.map(modifierOptionText),
+      ],
       note: note.trim(),
     };
     onAdd(line);
@@ -893,6 +907,34 @@ function ItemOptionsModal({
                 style={temp === o.k ? { background: 'linear-gradient(135deg, var(--brand-600), var(--brand-800))' } : undefined}
               >
                 {o.label} · RM {o.p.toFixed(2)}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      {discount > 0 && (
+        <>
+          <p className="block text-xs uppercase tracking-widest text-[var(--ink-500)] mb-1 font-semibold">
+            One plate to share?
+          </p>
+          <p className="text-xs text-[var(--ink-500)] mb-2">
+            Cooked in one plate for several people. Each pax pays RM {Math.max(0, basePrice - discount).toFixed(2)}
+            {' '}(RM {discount.toFixed(2)} less). For separate plates, leave this on &ldquo;Own plate&rdquo; and change Quantity.
+          </p>
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-4">
+            {[1, 2, 3, 4, 5, 6].map((n) => (
+              <button
+                key={n}
+                onClick={() => setPax(n)}
+                className={`py-2.5 rounded-xl text-sm font-bold transition ${
+                  pax === n
+                    ? 'text-white'
+                    : 'bg-[var(--cream-100)] text-[var(--ink-700)] border border-[var(--ink-200)] hover:border-[var(--brand-400)]'
+                }`}
+                style={pax === n ? { background: 'linear-gradient(135deg, var(--brand-600), var(--brand-800))' } : undefined}
+              >
+                {n === 1 ? 'Own plate' : `${n} pax`}
               </button>
             ))}
           </div>
@@ -953,7 +995,7 @@ function ItemOptionsModal({
 
       <div className="flex items-center gap-3 mb-4 bg-[var(--cream-100)] rounded-xl p-2">
         <span className="text-xs uppercase tracking-widest text-[var(--ink-500)] font-semibold pl-2">
-          Quantity
+          {sharing ? 'Plates' : 'Quantity'}
         </span>
         <button
           onClick={() => setQty(Math.max(1, qty - 1))}
@@ -970,7 +1012,17 @@ function ItemOptionsModal({
         </button>
       </div>
 
-      {addonTotal > 0 && (
+      {sharing ? (
+        <div className="mb-3 px-3 py-2 rounded-xl bg-[var(--cream-100)] text-sm text-[var(--ink-700)] flex justify-between gap-2">
+          <span>
+            1 plate for {pax} pax · RM {perPax.toFixed(2)} × {pax}
+            {addonTotal > 0 && !ADDONS_PER_PAX && ` + add-ons RM ${addonTotal.toFixed(2)}`}
+          </span>
+          <span className="font-mono font-bold text-[var(--brand-700)]">
+            RM {unitPrice.toFixed(2)} / plate
+          </span>
+        </div>
+      ) : addonTotal > 0 && (
         <div className="mb-3 px-3 py-2 rounded-xl bg-[var(--cream-100)] text-sm text-[var(--ink-700)] flex justify-between gap-2">
           <span>
             RM {basePrice.toFixed(2)} + add-ons RM {addonTotal.toFixed(2)}

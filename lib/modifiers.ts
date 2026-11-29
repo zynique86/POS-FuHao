@@ -37,8 +37,40 @@ export function modifierOptionText(m: ItemModifier): string {
   return tag ? `${modifierName(m)} (${tag})` : modifierName(m);
 }
 
-// Remove the "(+RM1.00)" price tag from a saved options string, for kitchen
+// Remove money brackets like "(+RM1.00)" or "(RM7.50 x 2)" from a saved options string, for kitchen
 // and bar displays.  Works on a single option or the full comma list.
 export function stripAddonPrices(options: string): string {
-  return options.replace(/\s*\(\+\s*RM\s*\d+(?:\.\d+)?\)/gi, '').trim();
+  return options.replace(/\s*\(\+?\s*RM\s*\d[^)]*\)/gi, '').trim();
+}
+
+// ---------------------------------------------------------------------------
+// SHARED PLATE ("cook as pax")
+// ---------------------------------------------------------------------------
+// One plate cooked for N people.  Each pax pays (base − share_discount), and
+// modifier add-ons are charged per pax too, because the kitchen cooks a
+// bigger portion (2 pax = double prawn).
+//   Plain Noodle RM8, discount RM0.50, 2 pax            → RM7.50 × 2 = RM15.00
+//   same + Add prawn (+RM1)                              → RM8.50 × 2 = RM17.00
+// Separate plates are ordered the normal way and keep the full price.
+
+export const ADDONS_PER_PAX = true;
+
+export function shareDiscount(item: { share_discount?: number | null }): number {
+  const n = Number(item.share_discount);
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+}
+
+// Price for ONE plate.  pax = 1 means a normal plate (no share discount).
+export function platePrice(base: number, addons: number, pax: number, discount: number): number {
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  if (pax <= 1) return r2(base + addons);
+  const perPaxBase = Math.max(0, base - discount);
+  if (ADDONS_PER_PAX) return r2((perPaxBase + addons) * pax);
+  return r2(perPaxBase * pax + addons);
+}
+
+// Text saved in order_items.options for a shared plate, e.g.
+// "Share 2 pax 2人份 (RM7.50 x 2)".  The bracket is stripped on kitchen tickets.
+export function shareOptionText(pax: number, perPax: number): string {
+  return `Share ${pax} pax ${pax}人份 (RM${perPax.toFixed(2)} x ${pax})`;
 }

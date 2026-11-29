@@ -30,6 +30,7 @@ type Draft = {
   name_zh: string;
   price: string;
   price_cold: string;   // drinks only — leave blank for a single-price item
+  share_discount: string; // RM off per pax for a shared plate; blank/0 = no sharing
   image_url: string;
   options_available: ItemModifier[];
   category: string;
@@ -42,6 +43,7 @@ const EMPTY: Draft = {
   name_zh: '',
   price: '',
   price_cold: '',
+  share_discount: '',
   image_url: '',
   options_available: [],
   category: 'Dim Sum',
@@ -58,6 +60,8 @@ export default function AdminMenuPage() {
   const [uploading, setUploading] = useState(false);
   const [showCategories, setShowCategories] = useState(false);
   const categories = useMenuCategories();
+  // True once migrations/share_plate.sql has added menu_items.share_discount.
+  const hasShareColumn = items.some((i) => 'share_discount' in i);
 
   async function uploadImageFile(file: File): Promise<string> {
     const ext = (file.name.split('.').pop() ?? 'jpg').toLowerCase();
@@ -129,6 +133,7 @@ export default function AdminMenuPage() {
       name_zh: item.name_zh ?? '',
       price: String(item.price),
       price_cold: item.price_cold != null ? String(item.price_cold) : '',
+      share_discount: Number(item.share_discount) > 0 ? Number(item.share_discount).toFixed(2) : '',
       image_url: item.image_url ?? '',
       options_available: Array.isArray(item.options_available) ? item.options_available : [],
       category: item.category || 'Other',
@@ -149,6 +154,14 @@ export default function AdminMenuPage() {
     if (coldNum !== null && (!Number.isFinite(coldNum) || coldNum < 0)) {
       return setErr('Cold price must be a non-negative number (or blank)');
     }
+    const shareTrim = draft.share_discount.trim();
+    const shareNum = shareTrim ? Number(shareTrim) : 0;
+    if (!Number.isFinite(shareNum) || shareNum < 0) {
+      return setErr('Shared-plate discount must be a number of 0 or more (or blank)');
+    }
+    if (shareNum > 0 && shareNum >= priceNum) {
+      return setErr('Shared-plate discount must be less than the price');
+    }
     // Every add-on price must be a valid amount; store it rounded to sen and
     // drop it when free so the menu row stays tidy.
     const badMod = draft.options_available.find((m) => Number.isNaN(m.price as number) || Number(m.price) < 0);
@@ -164,6 +177,9 @@ export default function AdminMenuPage() {
       name_zh: draft.name_zh.trim() || null,
       price: priceNum,
       price_cold: coldNum,
+      // Only sent once migrations/share_plate.sql has added the column, so
+      // saving still works on a database that hasn't been updated yet.
+      ...(hasShareColumn ? { share_discount: Math.round(shareNum * 100) / 100 } : {}),
       image_url: draft.image_url.trim() || null,
       options_available: mods,
       category: draft.category.trim() || 'Other',
@@ -475,6 +491,30 @@ export default function AdminMenuPage() {
                 />
               </Field>
             </div>
+
+            <Field label="Shared plate: discount per pax (RM)">
+              <input
+                type="number"
+                step="0.10"
+                min="0"
+                value={draft.share_discount}
+                onChange={(e) => setDraft({ ...draft, share_discount: e.target.value })}
+                placeholder="Blank = can't share"
+                disabled={!hasShareColumn}
+                className="w-full px-4 py-3 border border-[var(--ink-200)] rounded-xl font-mono focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)] disabled:bg-[var(--ink-100)]"
+              />
+              <span className="text-xs text-[var(--ink-400)]">
+                {hasShareColumn
+                  ? (() => {
+                      const p = Number(draft.price) || 0;
+                      const d = Number(draft.share_discount) || 0;
+                      return d > 0
+                        ? `One plate for 2 pax = RM ${(p - d).toFixed(2)} × 2 = RM ${((p - d) * 2).toFixed(2)}. Separate plates stay RM ${p.toFixed(2)} each.`
+                        : 'Lets staff order one plate cooked for several people, each pax paying less. Noodles start at 0.50.';
+                    })()
+                  : 'Needs the share_plate database update before it can be used.'}
+              </span>
+            </Field>
 
             <Field label="Category">
               <select
