@@ -87,7 +87,11 @@ export default function StationDisplay({
           items: ((itemRows ?? []) as OrderItem[])
             .filter((i) => i.order_id === o.id && !i.voided_at)
             .filter((i) => {
-              const st = i.menu_item_id != null ? menuStationById.get(i.menu_item_id) : undefined;
+              // Custom lines have no menu item: follow the category they
+              // were rung up under (same rule send_order() prints by).
+              const st = i.menu_item_id != null
+                ? menuStationById.get(i.menu_item_id)
+                : stationForCategory(i.category);
               return (st ?? 'kitchen') === station;
             })
             .sort((a, b) => a.id - b.id),

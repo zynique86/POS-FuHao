@@ -117,6 +117,11 @@ export type OrderItem = {
   voided_at: string | null;
   void_reason: string | null;
   voided_by: string | null;
+  // Menu category the line was ordered under (snapshot) and whether it is a
+  // custom / open-price line typed in on the POS (menu_item_id is null).
+  // Columns added by migrations/custom_item.sql; older rows/DBs omit them.
+  category?: string | null;
+  is_custom?: boolean;
 };
 
 export type OrderStatus = 'open' | 'closed' | 'paid' | 'void' | 'refunded';
@@ -212,7 +217,7 @@ export type RestockRequest = {
 // Accountability trail for order-level actions any staff member can take:
 // removing a whole order, or moving it to a different table.  Each row
 // records who did it and why.
-export type OrderLogAction = 'remove_order' | 'change_table' | 'remove_item';
+export type OrderLogAction = 'remove_order' | 'change_table' | 'remove_item' | 'custom_item';
 
 export type OrderLog = {
   id: number;
