@@ -29,6 +29,9 @@ export type MenuItem = {
   // can't be ordered as a shared plate.  Column added by
   // migrations/share_plate.sql; older databases simply don't return it.
   share_discount?: number;
+  // Order on the POS inside its category (low first).  Set in Admin > Menu >
+  // Reorder.  Column added by migrations/menu_item_order.sql.
+  position?: number;
 };
 
 // Where a print job lands. Kitchen and bar are prep stations;

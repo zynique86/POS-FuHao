@@ -10,6 +10,7 @@ import {
   findCategory,
   loadCategories,
   sortByCategoryOrder,
+  sortMenuItems,
   useMenuCategories,
   type MenuCategory,
 } from '@/lib/categories';
@@ -62,6 +63,11 @@ export default function AdminMenuPage() {
   const categories = useMenuCategories();
   // True once migrations/share_plate.sql has added menu_items.share_discount.
   const hasShareColumn = items.some((i) => 'share_discount' in i);
+  // True once migrations/menu_item_order.sql has added menu_items.position.
+  const hasPositionColumn = items.some((i) => 'position' in i);
+  // Reorder mode: the category being reordered and its items, top to bottom.
+  const [reorder, setReorder] = useState<{ category: string; list: MenuItem[] } | null>(null);
+  const [savingOrder, setSavingOrder] = useState(false);
 
   async function uploadImageFile(file: File): Promise<string> {
     const ext = (file.name.split('.').pop() ?? 'jpg').toLowerCase();
@@ -112,7 +118,7 @@ export default function AdminMenuPage() {
 
   const grouped = useMemo(() => {
     const m = new Map<string, MenuItem[]>();
-    for (const i of items) {
+    for (const i of sortMenuItems(items)) {
       const c = i.category || 'Other';
       if (!m.has(c)) m.set(c, []);
       m.get(c)!.push(i);
@@ -188,6 +194,14 @@ export default function AdminMenuPage() {
       // Station is DERIVED from the category so it always matches the printer
       // the item routes to (Noodles → kitchen, Drinks → bar, else → cashier).
       station: stationForCategory(draft.category.trim() || 'Other'),
+      // New items, and items moved to another category, go to the end of
+      // their category.  Only sent once migrations/menu_item_order.sql has run.
+      ...(hasPositionColumn &&
+      (!draft.id ||
+        items.find((i) => i.id === draft.id)?.category.trim().toLowerCase() !==
+          (draft.category.trim() || 'Other').toLowerCase())
+        ? { position: endPosition(draft.category.trim() || 'Other', draft.id) }
+        : {}),
     };
     const { error } = draft.id
       ? await supabase.from('menu_items').update(payload).eq('id', draft.id)
@@ -195,6 +209,38 @@ export default function AdminMenuPage() {
     setSaving(false);
     if (error) return setErr(error.message);
     setDraft(null);
+    load();
+  }
+
+  // Position for an item put at the end of a category.
+  function endPosition(category: string, exceptId?: number) {
+    const k = category.trim().toLowerCase();
+    return (
+      items
+        .filter((i) => i.id !== exceptId && (i.category || 'Other').trim().toLowerCase() === k)
+        .reduce((m, i) => Math.max(m, Number(i.position) || 0), 0) + 10
+    );
+  }
+
+  function moveInReorder(idx: number, dir: -1 | 1) {
+    if (!reorder) return;
+    const j = idx + dir;
+    if (j < 0 || j >= reorder.list.length) return;
+    const next = [...reorder.list];
+    [next[idx], next[j]] = [next[j], next[idx]];
+    setReorder({ ...reorder, list: next });
+  }
+
+  async function saveOrder() {
+    if (!reorder) return;
+    setSavingOrder(true);
+    setErr(null);
+    const { error } = await supabase.rpc('reorder_menu_items', {
+      p_ids: reorder.list.map((i) => i.id),
+    });
+    setSavingOrder(false);
+    if (error) return setErr(`Could not save the order: ${error.message}`);
+    setReorder(null);
     load();
   }
 
@@ -214,7 +260,7 @@ export default function AdminMenuPage() {
   }
 
   return (
-    <main className="min-h-[calc(100vh-56px)] max-w-[1200px] mx-auto px-4 md:px-6 py-6">
+    <main className="min-h-[calc(100vh-56px)] w-full max-w-[1200px] mx-auto px-4 md:px-6 py-6">
       <AdminPageHeader
         title="Menu"
         right={
@@ -278,8 +324,72 @@ export default function AdminMenuPage() {
                     );
                   })()}
                 </h2>
-                <span className="text-xs text-[var(--ink-400)] font-mono">{list.length}</span>
+                {reorder?.category === category ? (
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => setReorder(null)}
+                      disabled={savingOrder}
+                      className="text-xs px-4 py-2 rounded-lg bg-white border border-[var(--ink-200)] text-[var(--ink-800)] font-bold disabled:opacity-40"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={saveOrder}
+                      disabled={savingOrder}
+                      className="text-xs px-4 py-2 rounded-lg text-white font-bold disabled:opacity-40"
+                      style={{ background: 'linear-gradient(135deg, var(--brand-600), var(--brand-800))' }}
+                    >
+                      {savingOrder ? 'Saving…' : 'Save order'}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs text-[var(--ink-400)] font-mono">{list.length}</span>
+                    {list.length > 1 && (
+                      <button
+                        onClick={() => {
+                          setErr(null);
+                          setReorder({ category, list });
+                        }}
+                        disabled={!hasPositionColumn || reorder !== null}
+                        title={hasPositionColumn ? 'Change the order items show on the POS' : 'Needs the menu order database update first'}
+                        className="text-xs px-3 py-2 rounded-lg bg-white border border-[var(--ink-200)] hover:bg-[var(--cream-100)] text-[var(--ink-800)] font-bold disabled:opacity-40"
+                      >
+                        ↕ Reorder
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
+              {reorder?.category === category ? (
+                <ul className="divide-y divide-[var(--ink-100)]">
+                  {reorder.list.map((item, idx) => (
+                    <li key={item.id} className="flex items-center gap-3 px-5 py-3 bg-[var(--cream-50)]">
+                      <span className="w-6 text-right font-mono text-sm text-[var(--ink-400)]">{idx + 1}</span>
+                      <div className="flex-1 min-w-0">
+                        <div className="font-bold text-[var(--ink-900)] truncate">{item.name_en}</div>
+                        {item.name_zh && <div className="text-sm text-[var(--ink-500)] truncate">{item.name_zh}</div>}
+                      </div>
+                      <button
+                        onClick={() => moveInReorder(idx, -1)}
+                        disabled={idx === 0 || savingOrder}
+                        aria-label={`Move ${item.name_en} up`}
+                        className="w-12 h-12 rounded-xl bg-white border border-[var(--ink-200)] text-lg font-bold text-[var(--ink-800)] active:bg-[var(--cream-200)] disabled:opacity-25"
+                      >
+                        ▲
+                      </button>
+                      <button
+                        onClick={() => moveInReorder(idx, 1)}
+                        disabled={idx === reorder.list.length - 1 || savingOrder}
+                        aria-label={`Move ${item.name_en} down`}
+                        className="w-12 h-12 rounded-xl bg-white border border-[var(--ink-200)] text-lg font-bold text-[var(--ink-800)] active:bg-[var(--cream-200)] disabled:opacity-25"
+                      >
+                        ▼
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
               <ul className="divide-y divide-[var(--ink-100)]">
                 {list.map((item) => (
                   <li
@@ -355,6 +465,7 @@ export default function AdminMenuPage() {
                   </li>
                 ))}
               </ul>
+              )}
             </section>
           ))}
         </div>
