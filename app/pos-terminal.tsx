@@ -15,13 +15,14 @@ import {
   type ShopSettings,
 } from '@/lib/types';
 import { findCategory, sortByCategoryOrder, useMenuCategories } from '@/lib/categories';
+import { addonPrice, addonTag, modifierName, modifierOptionText } from '@/lib/modifiers';
 
 type CartLine = {
   key: string;         // unique per line (so two lines of same item stay distinct)
   item: MenuItem;
   qty: number;
-  unitPrice: number;   // resolved price for this line (hot vs cold for drinks)
-  options: string[];   // e.g. ['No pork', 'Extra sauce']
+  unitPrice: number;   // resolved price for ONE item: base (hot vs cold for drinks) + modifier add-ons
+  options: string[];   // e.g. ['No pork', 'Add prawn 虾 (+RM1.00)']
   note: string;        // free text
 };
 type ExistingLine = {
@@ -727,7 +728,7 @@ function CartPanel({
                     </p>
                   )}
                   {l.options.length > 0 && (
-                    <p className="text-[10px] text-[var(--gold-600)] font-semibold mt-0.5 truncate">
+                    <p className="text-[10px] text-[var(--gold-600)] font-semibold mt-0.5 break-words">
                       {l.options.join(', ')}
                     </p>
                   )}
@@ -827,18 +828,25 @@ function ItemOptionsModal({
   onAdd: (line: CartLine) => void;
 }) {
   const [qty, setQty] = useState(1);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Chosen modifiers, by their index in item.options_available.
+  const [selected, setSelected] = useState<Set<number>>(new Set());
   const [note, setNote] = useState('');
   // Drinks with a cold price get a Hot/Cold choice (defaults to Hot).
   const hasHotCold = item.price_cold != null;
   const [temp, setTemp] = useState<'hot' | 'cold'>('hot');
-  const unitPrice = hasHotCold && temp === 'cold' ? (item.price_cold as number) : item.price;
+  const basePrice = Number(hasHotCold && temp === 'cold' ? item.price_cold : item.price);
+  const mods = Array.isArray(item.options_available) ? item.options_available : [];
+  // Picked modifiers in menu order, so the saved text is stable.
+  const chosen = mods.filter((_, idx) => selected.has(idx));
+  const addonTotal = chosen.reduce((s, m) => s + addonPrice(m), 0);
+  // Unit price for one item = base + every picked add-on, rounded to sen.
+  const unitPrice = Math.round((basePrice + addonTotal) * 100) / 100;
 
-  function toggle(label: string) {
+  function toggle(idx: number) {
     setSelected((prev) => {
       const next = new Set(prev);
-      if (next.has(label)) next.delete(label);
-      else next.add(label);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
       return next;
     });
   }
@@ -850,7 +858,7 @@ function ItemOptionsModal({
       item,
       qty,
       unitPrice,
-      options: [...(tempLabel ? [tempLabel] : []), ...selected],
+      options: [...(tempLabel ? [tempLabel] : []), ...chosen.map(modifierOptionText)],
       note: note.trim(),
     };
     onAdd(line);
@@ -891,19 +899,20 @@ function ItemOptionsModal({
         </>
       )}
 
-      {item.options_available && item.options_available.length > 0 && (
+      {mods.length > 0 && (
         <>
           <p className="block text-xs uppercase tracking-widest text-[var(--ink-500)] mb-2 font-semibold">
             Modifiers
           </p>
           <div className="flex flex-wrap gap-2 mb-4">
-            {item.options_available.map((o, idx) => {
-              const label = o.label_zh ? `${o.label} ${o.label_zh}` : o.label;
-              const active = selected.has(label);
+            {mods.map((o, idx) => {
+              const active = selected.has(idx);
+              const tag = addonTag(o);
               return (
                 <button
                   key={`${o.label}-${idx}`}
-                  onClick={() => toggle(label)}
+                  onClick={() => toggle(idx)}
+                  title={modifierName(o)}
                   className={`px-3 py-1.5 rounded-full text-xs font-bold transition ${
                     active
                       ? 'text-white'
@@ -919,6 +928,11 @@ function ItemOptionsModal({
                 >
                   {o.label}
                   {o.label_zh && <span> · {o.label_zh}</span>}
+                  {tag && (
+                    <span className={`ml-1.5 font-mono ${active ? 'text-white' : 'text-[var(--brand-700)]'}`}>
+                      {tag}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -955,6 +969,17 @@ function ItemOptionsModal({
           +
         </button>
       </div>
+
+      {addonTotal > 0 && (
+        <div className="mb-3 px-3 py-2 rounded-xl bg-[var(--cream-100)] text-sm text-[var(--ink-700)] flex justify-between gap-2">
+          <span>
+            RM {basePrice.toFixed(2)} + add-ons RM {addonTotal.toFixed(2)}
+          </span>
+          <span className="font-mono font-bold text-[var(--brand-700)]">
+            RM {unitPrice.toFixed(2)} each
+          </span>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-2">
         <SecondaryBtn onClick={onCancel}>Cancel</SecondaryBtn>

@@ -7,6 +7,9 @@
 export type ItemModifier = {
   label: string;     // English
   label_zh: string;  // Chinese (may be empty)
+  // Add-on price in RM added to the item's price when this modifier is
+  // picked (e.g. "Add prawn" +1.00).  Missing or 0 = free modifier.
+  price?: number;
 };
 
 export type MenuItem = {
@@ -102,7 +105,8 @@ export type OrderItem = {
   name_zh_snapshot: string | null;
   qty: number;
   price_at_time: number;
-  options: string | null;   // comma-separated modifier chips
+  options: string | null;   // comma-separated modifier chips; priced ones end in "(+RM1.00)"
+  // price_at_time is the UNIT price including any modifier add-ons.
   note: string | null;      // free-text kitchen note
   kitchen_status: string;
   voided_at: string | null;

@@ -18,6 +18,8 @@
 const { ThermalPrinter, PrinterTypes } = require('node-thermal-printer');
 const iconv = require('iconv-lite');
 const format = require('../layouts/format');
+// Customer copy is "no prices": drop the "(+RM1.00)" tag on priced modifiers.
+const { stripAddonPrice } = require('../layouts/kitchen');
 
 const CJK_REGEX = /[㐀-鿿豈-﫿]/;
 const FS_AND    = Buffer.from([0x1C, 0x26]);  // enter Kanji mode
@@ -136,7 +138,7 @@ function create(config) {
   }
 
   function printExtras(printer, item) {
-    if (item.options) say(printer, `   - ${item.options}`);
+    if (item.options) say(printer, `   - ${stripAddonPrice(item.options)}`);
     if (item.note)    say(printer, `   - ${item.note}`);
   }
 
@@ -166,7 +168,7 @@ function create(config) {
     items.forEach((i) => {
       lines.push(`${i.qty} x ${i.name}`);
       if (hasRealName(i.nameZh)) lines.push(`   ${i.nameZh}`);
-      if (i.options) lines.push(`   - ${i.options}`);
+      if (i.options) lines.push(`   - ${stripAddonPrice(i.options)}`);
       if (i.note)    lines.push(`   - ${i.note}`);
     });
     lines.push('-'.repeat(width));
