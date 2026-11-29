@@ -1537,7 +1537,8 @@ function VoidModal({
       .eq('id', menuItemId)
       .maybeSingle();
     await loadCategories(true);
-    const voidStation = stationForCategory(menuRow?.category);
+    // Custom lines have no menu row — use the category they were rung up under.
+    const voidStation = stationForCategory(menuRow?.category ?? item?.category);
 
     await supabase.from('print_jobs').insert({
       order_id: order.id,

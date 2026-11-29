@@ -11,7 +11,9 @@ import { useSettings } from '@/lib/use-settings';
 import { ModalShell, PrimaryBtn, SecondaryBtn } from '@/components/ui';
 import { getCurrentUser } from '@/lib/roles';
 import {
+  stationForCategory,
   type MenuItem,
+  type PrintStation,
   type ShopSettings,
 } from '@/lib/types';
 import { findCategory, sortByCategoryOrder, useMenuCategories } from '@/lib/categories';
@@ -27,6 +29,10 @@ type CartLine = {
   unitPrice: number;   // resolved price for ONE item: base (hot vs cold for drinks) + modifier add-ons
   options: string[];   // e.g. ['No pork', 'Add prawn 虾 (+RM1.00)']
   note: string;        // free text
+  // Custom (open-price) item typed in on the POS — not on the menu.  `item`
+  // is then a stand-in built from what the waiter typed; it is sent with
+  // menu_item_id = null and prints at its category's printer.
+  custom?: boolean;
 };
 type ExistingLine = {
   id: number;
@@ -60,6 +66,8 @@ export default function POSTerminal({
   const [sending, setSending] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
   const [optionsFor, setOptionsFor] = useState<MenuItem | null>(null);
+  // Category key the "Custom item" form is open for (null = closed).
+  const [customFor, setCustomFor] = useState<string | null>(null);
   // Admin-editable category list (order, icon, printer) — live.
   const categories = useMenuCategories();
 
@@ -207,11 +215,11 @@ export default function POSTerminal({
   function addLineToCart(line: CartLine) {
     // If a matching plain line (no options, no note) already exists, just
     // bump its qty. Otherwise add as a new line so notes stay distinct.
-    const isPlain = line.options.length === 0 && !line.note.trim();
+    const isPlain = !line.custom && line.options.length === 0 && !line.note.trim();
     setCart((prev) => {
       if (isPlain) {
         const existing = prev.find(
-          (l) => l.item.id === line.item.id && l.options.length === 0 && !l.note.trim()
+          (l) => !l.custom && l.item.id === line.item.id && l.options.length === 0 && !l.note.trim()
         );
         if (existing) {
           return prev.map((l) =>
@@ -262,7 +270,9 @@ export default function POSTerminal({
       const existingDiscount = existing?.discount ?? 0;
       const b = computeBreakdown(runningSub, settings, existingDiscount);
       const lines = cart.map((l) => ({
-        menu_item_id: l.item.id,
+        menu_item_id: l.custom ? null : l.item.id,
+        category: l.item.category || 'Other',
+        is_custom: l.custom === true,
         name_snapshot: l.item.name_en,
         name_zh_snapshot: l.item.name_zh,
         price_at_time: l.unitPrice,
@@ -385,6 +395,9 @@ export default function POSTerminal({
                       onAdd={() => openAddModal(item)}
                     />
                   ))}
+                  {/* Dish not on the menu? Ring it up here — prints at
+                      this category's printer. */}
+                  <CustomItemButton onAdd={() => setCustomFor(category)} />
                 </div>
               </section>
               );
@@ -408,6 +421,22 @@ export default function POSTerminal({
             onAdd={(line) => {
               addLineToCart(line);
               setOptionsFor(null);
+            }}
+          />
+        )}
+
+        {/* Custom (not on the menu) item modal */}
+        {customFor !== null && (
+          <CustomItemModal
+            category={customFor}
+            categoryLabel={(() => {
+              const c = findCategory(categories, customFor);
+              return c ? `${c.emoji ?? '🍽️'} ${c.name}${c.name_zh ? ` · ${c.name_zh}` : ''}` : customFor;
+            })()}
+            onCancel={() => setCustomFor(null)}
+            onAdd={(line) => {
+              addLineToCart(line);
+              setCustomFor(null);
             }}
           />
         )}
@@ -593,6 +622,25 @@ function MenuButton({ item, onAdd }: { item: MenuItem; onAdd: () => void }) {
   );
 }
 
+// "Custom item" tile shown at the end of every category's grid.
+function CustomItemButton({ onAdd }: { onAdd: () => void }) {
+  return (
+    <button
+      onClick={onAdd}
+      className="text-left rounded-2xl border-2 border-dashed border-[var(--ink-300)] bg-white/60 hover:border-[var(--brand-400)] hover:bg-white active:scale-[0.98] transition flex flex-col items-center justify-center gap-1 p-4 min-h-[160px] h-full"
+    >
+      <span
+        className="text-xl font-bold w-10 h-10 rounded-full flex items-center justify-center text-white"
+        style={{ background: 'linear-gradient(135deg, var(--brand-500), var(--brand-700))' }}
+      >
+        +
+      </span>
+      <span className="font-bold text-sm text-[var(--ink-900)] mt-1">Custom item</span>
+      <span className="text-xs text-[var(--ink-500)] text-center">Not on the menu? Type name &amp; price</span>
+    </button>
+  );
+}
+
 // ─── cart panel ───────────────────────────────────────────────────────────
 
 function CartPanel({
@@ -725,6 +773,11 @@ function CartPanel({
                   <p className="text-sm font-semibold text-[var(--ink-900)] truncate">
                     {l.item.name_en}
                   </p>
+                  {l.custom && (
+                    <span className="inline-block text-[9px] px-1.5 py-0.5 rounded-full uppercase font-bold bg-[var(--jade-100)] text-[var(--jade-600)]">
+                      Custom item
+                    </span>
+                  )}
                   {l.item.name_zh && (
                     <p className="text-xs text-[var(--ink-500)] truncate">
                       {l.item.name_zh}
@@ -1037,6 +1090,169 @@ function ItemOptionsModal({
         <SecondaryBtn onClick={onCancel}>Cancel</SecondaryBtn>
         <PrimaryBtn onClick={submit}>
           Add {qty > 1 ? `${qty}× ` : ''}· RM {(unitPrice * qty).toFixed(2)}
+        </PrimaryBtn>
+      </div>
+    </ModalShell>
+  );
+}
+
+const STATION_LABEL: Record<PrintStation, string> = {
+  kitchen: 'Back Kitchen',
+  cashier: 'Front Kitchen',
+  bar: 'Bar',
+};
+
+// Highest price a custom item accepts — catches a mistyped "850" for 8.50.
+const CUSTOM_MAX_PRICE = 500;
+
+function CustomItemModal({
+  category,
+  categoryLabel,
+  onCancel,
+  onAdd,
+}: {
+  category: string;
+  categoryLabel: string;
+  onCancel: () => void;
+  onAdd: (line: CartLine) => void;
+}) {
+  const [name, setName] = useState('');
+  const [nameZh, setNameZh] = useState('');
+  const [priceText, setPriceText] = useState('');
+  const [qty, setQty] = useState(1);
+  const [note, setNote] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const station = stationForCategory(category);
+
+  const price = Math.round(Number(priceText) * 100) / 100;
+  const priceOk = priceText.trim() !== '' && Number.isFinite(price) && price > 0 && price <= CUSTOM_MAX_PRICE;
+  // Button stays tappable once both are typed so a bad price explains itself.
+  const ready = name.trim() !== '' && priceText.trim() !== '';
+
+  function submit() {
+    if (!name.trim()) return setErr('Type the dish name.');
+    if (!priceOk) {
+      return setErr(
+        Number(priceText) > CUSTOM_MAX_PRICE
+          ? `Price looks too high (max RM ${CUSTOM_MAX_PRICE}). Check it again.`
+          : 'Type a price above RM 0.00.'
+      );
+    }
+    // Stand-in menu item: unique negative id so it never merges with
+    // another line; sent to the database with menu_item_id = null.
+    const id = -(Date.now() * 1000 + Math.floor(Math.random() * 1000));
+    const item: MenuItem = {
+      id,
+      name_en: name.trim().slice(0, 80),
+      name_zh: nameZh.trim().slice(0, 40) || null,
+      price,
+      price_cold: null,
+      image_url: null,
+      options_available: [],
+      category,
+      is_available: true,
+      temporarily_disabled: false,
+      station,
+    };
+    onAdd({
+      key: `custom-${-id}`,
+      item,
+      qty,
+      unitPrice: price,
+      options: [],
+      note: note.trim().slice(0, 200),
+      custom: true,
+    });
+  }
+
+  const inputCls =
+    'w-full px-4 py-3 border border-[var(--ink-200)] rounded-xl focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)]';
+  const labelCls = 'block text-xs uppercase tracking-widest text-[var(--ink-500)] mb-1.5 font-semibold';
+
+  return (
+    <ModalShell onClose={onCancel} title="Custom item" sub={categoryLabel}>
+      <p className="text-xs text-[var(--ink-500)] mb-4">
+        For a dish that isn&rsquo;t on the menu. Prints at the{' '}
+        <span className="font-bold text-[var(--ink-700)]">{STATION_LABEL[station]}</span> printer, like the rest of this category.
+      </p>
+
+      <label className={labelCls} htmlFor="custom-name">Dish name</label>
+      <input
+        id="custom-name"
+        autoFocus
+        value={name}
+        maxLength={80}
+        onChange={(e) => { setName(e.target.value); setErr(null); }}
+        placeholder="e.g. Steamed fish head"
+        className={`${inputCls} mb-3`}
+      />
+
+      <label className={labelCls} htmlFor="custom-name-zh">Chinese name (optional)</label>
+      <input
+        id="custom-name-zh"
+        value={nameZh}
+        maxLength={40}
+        onChange={(e) => setNameZh(e.target.value)}
+        placeholder="e.g. 蒸鱼头"
+        className={`${inputCls} mb-3`}
+      />
+
+      <label className={labelCls} htmlFor="custom-price">Price each (RM)</label>
+      <input
+        id="custom-price"
+        type="number"
+        inputMode="decimal"
+        min="0.01"
+        step="0.10"
+        value={priceText}
+        onChange={(e) => { setPriceText(e.target.value); setErr(null); }}
+        onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
+        placeholder="0.00"
+        className={`${inputCls} mb-3 font-mono text-lg`}
+      />
+
+      <label className={labelCls} htmlFor="custom-note">Note</label>
+      <textarea
+        id="custom-note"
+        value={note}
+        maxLength={200}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="e.g. less spicy, customer request"
+        rows={2}
+        className={`${inputCls} mb-4`}
+      />
+
+      <div className="flex items-center gap-3 mb-4 bg-[var(--cream-100)] rounded-xl p-2">
+        <span className="text-xs uppercase tracking-widest text-[var(--ink-500)] font-semibold pl-2">
+          Quantity
+        </span>
+        <button
+          onClick={() => setQty(Math.max(1, qty - 1))}
+          className="w-10 h-10 rounded-lg bg-white border border-[var(--ink-200)] text-lg font-bold"
+          aria-label="Less"
+        >
+          −
+        </button>
+        <span className="flex-1 text-center text-2xl font-bold font-mono">{qty}</span>
+        <button
+          onClick={() => setQty(qty + 1)}
+          className="w-10 h-10 rounded-lg bg-white border border-[var(--ink-200)] text-lg font-bold"
+          aria-label="More"
+        >
+          +
+        </button>
+      </div>
+
+      {err && (
+        <p className="mb-3 px-3 py-2 rounded-xl bg-[var(--brand-50)] text-sm text-[var(--brand-700)] font-semibold">
+          {err}
+        </p>
+      )}
+
+      <div className="grid grid-cols-2 gap-2">
+        <SecondaryBtn onClick={onCancel}>Cancel</SecondaryBtn>
+        <PrimaryBtn onClick={submit} disabled={!ready}>
+          Add {qty > 1 ? `${qty}× ` : ''}· RM {(priceOk ? price * qty : 0).toFixed(2)}
         </PrimaryBtn>
       </div>
     </ModalShell>
