@@ -4,8 +4,9 @@
 // Sticky category pills, elegant menu cards, big warm cart with a
 // full running-total breakdown and a hero send button.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { newRequestKey } from '@/lib/request-key';
 import { computeBreakdown, sumLines } from '@/lib/pricing';
 import { useSettings } from '@/lib/use-settings';
 import { ModalShell, PrimaryBtn, SecondaryBtn } from '@/components/ui';
@@ -247,13 +248,20 @@ export default function POSTerminal({
     };
   }, [mode, tableNo, takeawayOrderId]);
 
+  // Duplicate protection for "Send": one request key per cart.  Any change
+  // to the cart or where it goes starts a new key.
+  const sendKey = useRef<string | null>(null);
+  useEffect(() => {
+    sendKey.current = null;
+  }, [cart, mode, tableNo, takeawayOrderId]);
+
   // Items visible after station + category filters — grouped for display.
   const visibleItems = useMemo(
     () =>
       sortMenuItems(items)
         // Hide items that the owner marked "off menu" (is_available = false)
         // or that the shop toggled "sold out today" (temporarily_disabled = true).
-        .filter((i) => i.is_available !== false && i.temporarily_disabled !== true)
+        .filter((i) => !i.archived_at && i.is_available !== false && i.temporarily_disabled !== true)
         .filter((i) => categoryFilter === 'all' || (i.category || 'Other') === categoryFilter),
     [items, categoryFilter]
   );
@@ -261,7 +269,7 @@ export default function POSTerminal({
   // Per-category counts — one number under each category chip.
   const categoryCounts = useMemo(() => {
     const available = items.filter(
-      (i) => i.is_available !== false && i.temporarily_disabled !== true
+      (i) => !i.archived_at && i.is_available !== false && i.temporarily_disabled !== true
     );
     const counts: Record<string, number> = { all: available.length };
     for (const it of available) {
@@ -386,7 +394,7 @@ export default function POSTerminal({
   // decided inside the RPC against the public.category_station_routing
   // table (seeded by migrations/send_order_rpc.sql).
   async function sendOrder() {
-    if (cart.length === 0) return;
+    if (cart.length === 0 || sending) return;
     const needsTakeawayDb = mode === 'takeaway' || cart.some((l) => l.takeaway);
     if (needsTakeawayDb && takeawayReady === false) {
       alert(
@@ -442,6 +450,10 @@ export default function POSTerminal({
         p_discount: existingDiscount,
         p_taken_by_email: me.email,
         p_taken_by_name: me.name,
+        // Same key for retries of this exact cart: if the first send reached
+        // the database but the answer was lost (Wi-Fi drop), the retry
+        // returns that order instead of sending the items to the kitchen twice.
+        p_client_ref: (sendKey.current ??= newRequestKey()),
         ...(mode === 'takeaway'
           ? {
               p_order_type: 'takeaway',
@@ -470,6 +482,7 @@ export default function POSTerminal({
         .select('*')
         .eq('id', orderId)
         .maybeSingle();
+      sendKey.current = null;
       const code = orderCode({
         id: orderId,
         order_type: mode,

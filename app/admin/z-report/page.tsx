@@ -7,6 +7,7 @@ import { fetchShiftForDate, type Shift } from '@/lib/shifts';
 import { businessDateStartISO, businessTodayISO, nextDateISO } from '@/lib/datetime';
 import { ADMIN_MAIN } from '@/lib/admin-layout';
 import { orderTypeOf } from '@/lib/order-type';
+import type { OrderType } from '@/lib/types';
 
 type OrderRow = {
   id: number;
@@ -15,8 +16,10 @@ type OrderRow = {
   paid_at: string | null;
   status: string;
   table_number: number | null;
-  order_type?: 'dine_in' | 'takeaway';
+  order_type?: OrderType;
+  rounding?: number | null;
 };
+type PaymentRow = { order_id: number; method: string; amount: number; status: string };
 type ItemRow = {
   order_id: number;
   name_snapshot: string;
@@ -29,6 +32,7 @@ export default function ZReportPage() {
   const [date, setDate] = useState<string>(todayISO());
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [items, setItems] = useState<ItemRow[]>([]);
+  const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [shift, setShift] = useState<Shift | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -58,7 +62,18 @@ export default function ZReportPage() {
       const liveOrders = ((ordersRes.data ?? []) as OrderRow[]).filter(
         (o) => o.status !== 'void' && o.status !== 'refunded'
       );
+      // Payment methods come from the payments themselves, so a split bill
+      // (part cash, part card) counts each part under its own method.
+      const liveIds = liveOrders.map((o) => o.id);
+      const paysRes = liveIds.length
+        ? await supabase
+            .from('payments')
+            .select('order_id, method, amount, status')
+            .in('order_id', liveIds)
+            .eq('status', 'succeeded')
+        : { data: [] };
       setOrders(liveOrders);
+      setPayments((paysRes.data ?? []) as PaymentRow[]);
       setItems((itemsRes.data ?? []) as ItemRow[]);
       setShift(shiftRes);
       setLoading(false);
@@ -77,10 +92,19 @@ export default function ZReportPage() {
     const voidValue = voids.reduce((s, i) => s + Number(i.price_at_time) * i.qty, 0);
 
     const methodMap = new Map<string, number>();
+    const paidByOrder = new Map<number, number>();
+    for (const p of payments) {
+      methodMap.set(p.method, (methodMap.get(p.method) ?? 0) + Number(p.amount));
+      paidByOrder.set(p.order_id, (paidByOrder.get(p.order_id) ?? 0) + Number(p.amount));
+    }
+    // An order with no payment rows (none exist today) falls back to its
+    // recorded method so nothing silently drops out of the report.
     for (const o of orders) {
+      if (paidByOrder.has(o.id)) continue;
       const m = o.payment_method || 'unknown';
       methodMap.set(m, (methodMap.get(m) ?? 0) + Number(o.total));
     }
+    const cashRounding = orders.reduce((s, o) => s + (Number(o.rounding) || 0), 0);
     const sellerMap = new Map<string, { qty: number; revenue: number }>();
     for (const i of dayItems) {
       if (i.voided_at) continue;
@@ -92,15 +116,19 @@ export default function ZReportPage() {
     const topSellers = [...sellerMap.entries()].sort((a, b) => b[1].qty - a[1].qty).slice(0, 15);
 
     // Dine-in vs take away split.
-    const byType = { dine_in: { count: 0, revenue: 0 }, takeaway: { count: 0, revenue: 0 } };
+    const byType: Record<OrderType, { count: number; revenue: number }> = {
+      dine_in: { count: 0, revenue: 0 },
+      takeaway: { count: 0, revenue: 0 },
+      phone: { count: 0, revenue: 0 },
+    };
     for (const o of orders) {
       const t = byType[orderTypeOf(o)];
       t.count += 1;
       t.revenue += Number(o.total);
     }
 
-    return { revenue, orderCount, avg, voids: voids.length, voidValue, methodMap, topSellers, byType };
-  }, [orders, items]);
+    return { revenue, orderCount, avg, voids: voids.length, voidValue, methodMap, topSellers, byType, cashRounding };
+  }, [orders, items, payments]);
 
   return (
     <main className={ADMIN_MAIN}>
@@ -148,7 +176,8 @@ export default function ZReportPage() {
               {([
                 { k: 'dine_in' as const, label: '🍽️ Dine-in' },
                 { k: 'takeaway' as const, label: '🥡 Take away' },
-              ]).map(({ k, label }) => {
+                { k: 'phone' as const, label: '📞 Phone' },
+              ]).filter(({ k }) => k !== 'phone' || stats.byType.phone.count > 0).map(({ k, label }) => {
                 const t = stats.byType[k];
                 const pct = stats.revenue > 0 ? (t.revenue / stats.revenue) * 100 : 0;
                 return (
@@ -201,6 +230,13 @@ export default function ZReportPage() {
                     );
                   })}
                 </ul>
+              )}
+
+              {Math.abs(stats.cashRounding) >= 0.005 && (
+                <p className="mt-4 flex justify-between text-sm text-[var(--ink-600)]">
+                  <span>Cash 5 sen rounding (included above)</span>
+                  <span className="font-mono">RM {stats.cashRounding.toFixed(2)}</span>
+                </p>
               )}
 
               <ReconciliationBlock shift={shift} cashSales={stats.methodMap.get('cash') ?? 0} />

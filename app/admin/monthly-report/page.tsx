@@ -56,6 +56,7 @@ export default function MonthlyReportPage() {
   const [month, setMonth]   = useState<string>(currentMonthISO());
   const [orders, setOrders] = useState<Order[]>([]);
   const [items, setItems]   = useState<OrderItem[]>([]);
+  const [pays, setPays]     = useState<{ order_id: number; method: string; amount: number }[]>([]);
   const [expenses, setExp]  = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr]         = useState<string | null>(null);
@@ -94,6 +95,19 @@ export default function MonthlyReportPage() {
       }
       setItems(itemList);
 
+      // Each payment under its own method, so split bills add up right.
+      let payList: { order_id: number; method: string; amount: number }[] = [];
+      if (ids.length > 0) {
+        const pRes = await supabase
+          .from('payments')
+          .select('order_id, method, amount')
+          .in('order_id', ids)
+          .eq('status', 'succeeded');
+        if (pRes.error) throw pRes.error;
+        payList = (pRes.data ?? []) as typeof payList;
+      }
+      setPays(payList);
+
       // Expenses in the month
       const eRes = await supabase
         .from('expenses')
@@ -121,12 +135,18 @@ export default function MonthlyReportPage() {
 
   const payBreakdown = useMemo(() => {
     const out: Record<string, number> = {};
+    const covered = new Set<number>();
+    for (const p of pays) {
+      out[p.method] = (out[p.method] || 0) + Number(p.amount || 0);
+      covered.add(p.order_id);
+    }
     for (const o of orders) {
+      if (covered.has(o.id)) continue;
       const k = o.payment_method ?? 'unknown';
       out[k] = (out[k] || 0) + Number(o.total || 0);
     }
     return out;
-  }, [orders]);
+  }, [orders, pays]);
 
   const menuMap = useMenuMap();
   const categories = useMenuCategories();
@@ -134,7 +154,9 @@ export default function MonthlyReportPage() {
   const categoryBreakdown = useMemo(() => {
     const out: Record<string, number> = {};
     for (const it of items) {
-      const cat = (it.menu_item_id ? menuMap.get(it.menu_item_id) : undefined) ?? it.category ?? 'Other';
+      // The category saved on the line at the time of sale wins, so moving
+      // a dish to another category later doesn't rewrite old months.
+      const cat = it.category ?? (it.menu_item_id ? menuMap.get(it.menu_item_id) : undefined) ?? 'Other';
       out[cat] = (out[cat] || 0) + Number(it.price_at_time) * Number(it.qty);
     }
     return out;

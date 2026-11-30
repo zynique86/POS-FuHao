@@ -44,6 +44,10 @@ export type MenuItem = {
   // Portion sizes with their own fixed prices.  Empty / missing = the item
   // has one price as before.  Column added by migrations/portion_sizes.sql.
   portion_sizes?: PortionSize[] | null;
+  // Archived items are hidden everywhere but keep their sales history.
+  // An item that was ever sold can't be deleted (migrations/data_foundations.sql).
+  archived_at?: string | null;
+  archived_by?: string | null;
 };
 
 // Where a print job lands. Kitchen and bar are prep stations;
@@ -144,7 +148,9 @@ export type OrderStatus = 'open' | 'closed' | 'paid' | 'void' | 'refunded';
 // 'dine_in' = eaten at a table (table_number set).
 // 'takeaway' = customer with no table: table_number is null and the order
 // is called by its daily take away number (takeaway_no) or customer name.
-export type OrderType = 'dine_in' | 'takeaway';
+// 'phone' = phone order for pick-up (migrations/data_foundations.sql): no
+// table, packed like take away, numbered P-001.  No POS button yet.
+export type OrderType = 'dine_in' | 'takeaway' | 'phone';
 
 export type Order = {
   id: number;
@@ -178,6 +184,13 @@ export type Order = {
   // Kitchen, Bar and Cashier screens can show it.
   taken_by_email: string | null;
   taken_by_name: string | null;
+  // migrations/data_foundations.sql
+  sst_pct?: number | null;            // SST % this bill was charged at
+  service_charge_pct?: number | null; // service charge % this bill was charged at
+  discounted_by?: string | null;
+  discounted_at?: string | null;
+  receipt_no?: number | null;         // running receipt number, set when fully paid
+  business_date?: string | null;      // YYYY-MM-DD in Malaysia time
 };
 
 export type ShopSettings = {
@@ -192,6 +205,8 @@ export type ShopSettings = {
   // Blank means the line is left off the receipt.
   phone?: string | null;
   tax_id?: string | null;
+  // Company registration no. (SSM), printed on receipts. migrations/data_foundations.sql
+  company_reg_no?: string | null;
   wifi_ssid?: string | null;
   wifi_password?: string | null;
   receipt_thank_you?: string | null;
@@ -230,6 +245,9 @@ export type Payment = {
   change_given: number | null;
   status: string;
   created_at: string;
+  // Cash 5 sen rounding included in `amount` (0 for card / QR).
+  rounding?: number | null;
+  recorded_by?: string | null;
 };
 
 export type RestockRequest = {
@@ -253,7 +271,15 @@ export type RestockRequest = {
 // Accountability trail for order-level actions any staff member can take:
 // removing a whole order, or moving it to a different table.  Each row
 // records who did it and why.
-export type OrderLogAction = 'remove_order' | 'change_table' | 'remove_item' | 'custom_item';
+export type OrderLogAction =
+  | 'remove_order'
+  | 'change_table'
+  | 'remove_item'
+  | 'custom_item'
+  | 'discount'
+  | 'refund'
+  | 'menu_change'       // menu item added / price changed / archived (order_id null)
+  | 'settings_change';  // tax, service charge, rounding, fee (order_id null)
 
 export type OrderLog = {
   id: number;

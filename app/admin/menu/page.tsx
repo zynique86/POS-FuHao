@@ -134,6 +134,7 @@ export default function AdminMenuPage() {
   const grouped = useMemo(() => {
     const m = new Map<string, MenuItem[]>();
     for (const i of sortMenuItems(items)) {
+      if (i.archived_at) continue; // listed separately under "Archived"
       const c = i.category || 'Other';
       if (!m.has(c)) m.set(c, []);
       m.get(c)!.push(i);
@@ -142,6 +143,12 @@ export default function AdminMenuPage() {
     // categories appended at the end alphabetically.
     return sortByCategoryOrder([...m.entries()], categories);
   }, [items, categories]);
+
+  const archived = useMemo(
+    () => items.filter((i) => i.archived_at).sort((a, b) => a.name_en.localeCompare(b.name_en)),
+    [items]
+  );
+  const [showArchived, setShowArchived] = useState(false);
 
   function startAdd() {
     setDraft({ ...EMPTY, category: categories[0]?.name ?? EMPTY.category });
@@ -296,10 +303,30 @@ export default function AdminMenuPage() {
       .eq('id', item.id);
     load();
   }
-  async function del(item: MenuItem) {
-    if (!confirm(`Delete "${item.name_en}"? This cannot be undone.`)) return;
-    const { error } = await supabase.from('menu_items').delete().eq('id', item.id);
-    if (error) return alert('Delete failed: ' + error.message);
+  // Archive instead of delete: the item disappears from the POS, Restock and
+  // this list, but every old order, report and ranking keeps it.  The
+  // database refuses to delete an item that was ever sold or restocked.
+  async function archive(item: MenuItem) {
+    if (!confirm(`Archive "${item.name_en}"? It disappears from the POS. Past sales and reports keep it, and you can restore it any time.`)) return;
+    const { data: sess } = await supabase.auth.getSession();
+    const { error } = await supabase
+      .from('menu_items')
+      .update({
+        archived_at: new Date().toISOString(),
+        archived_by: sess?.session?.user?.email ?? null,
+        is_available: false,
+      })
+      .eq('id', item.id);
+    if (error) return alert('Archive failed: ' + error.message);
+    load();
+  }
+  async function restore(item: MenuItem) {
+    const { error } = await supabase
+      .from('menu_items')
+      .update({ archived_at: null, archived_by: null })
+      .eq('id', item.id);
+    if (error) return alert('Restore failed: ' + error.message);
+    alert(`"${item.name_en}" is back in the list as Hidden. Tap Edit and tick Available to sell it again.`);
     load();
   }
 
@@ -513,10 +540,11 @@ export default function AdminMenuPage() {
                       Edit
                     </button>
                     <button
-                      onClick={() => del(item)}
+                      onClick={() => archive(item)}
+                      title="Hide for good but keep its sales history"
                       className="text-xs px-3 py-2 rounded-lg bg-[var(--brand-50)] hover:bg-[var(--brand-100)] text-[var(--brand-700)] font-bold"
                     >
-                      Delete
+                      Archive
                     </button>
                   </li>
                 ))}
@@ -525,6 +553,42 @@ export default function AdminMenuPage() {
             </section>
           ))}
         </div>
+      )}
+
+      {!loading && archived.length > 0 && (
+        <section className="mt-6 bg-white rounded-3xl border border-[var(--ink-200)] overflow-hidden" style={{ boxShadow: 'var(--shadow-sm)' }}>
+          <button
+            onClick={() => setShowArchived((v) => !v)}
+            className="w-full flex items-center justify-between px-5 py-4 text-left"
+          >
+            <span className="font-bold text-[var(--ink-800)]">🗄️ Archived items</span>
+            <span className="text-xs text-[var(--ink-500)] font-semibold">
+              {archived.length} · {showArchived ? 'Hide' : 'Show'}
+            </span>
+          </button>
+          {showArchived && (
+            <ul className="divide-y divide-[var(--ink-100)] border-t border-[var(--ink-100)]">
+              {archived.map((item) => (
+                <li key={item.id} className="flex flex-wrap items-center gap-3 px-5 py-3 opacity-80">
+                  <div className="flex-1 min-w-[180px]">
+                    <div className="font-semibold text-[var(--ink-800)]">{item.name_en}</div>
+                    <div className="text-xs text-[var(--ink-500)]">
+                      {item.category} · archived {item.archived_at ? new Date(item.archived_at).toLocaleDateString('en-MY') : ''}
+                      {item.archived_by ? ` by ${item.archived_by.split('@')[0]}` : ''}
+                    </div>
+                  </div>
+                  <div className="font-mono text-sm text-[var(--ink-600)]">RM {Number(item.price).toFixed(2)}</div>
+                  <button
+                    onClick={() => restore(item)}
+                    className="text-xs px-3 py-2 rounded-lg bg-[var(--cream-100)] hover:bg-[var(--cream-200)] text-[var(--ink-800)] font-bold"
+                  >
+                    Restore
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       )}
 
       {showCategories && (

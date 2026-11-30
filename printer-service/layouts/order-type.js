@@ -6,7 +6,7 @@ const TAKEAWAY_TAG_RE = /^take\s*away\b/i;   // "Take away 打包" option tag
 const PACKAGING_RE = /^packaging\b/i;         // "Packaging (+RM0.20)" fee line
 
 // Readable order number, same as orderCode() in lib/order-type.ts:
-// D-012 dine-in, T-005 take away (P- reserved for phone orders).  Daily
+// D-012 dine-in, T-005 take away, P-002 phone order.  Daily
 // number per type from migrations/order_numbers.sql, padded to 3 digits
 // (grows past 999).  Orders saved before that have no number: "#<id>".
 function formatNumberCode(prefix, no) {
@@ -18,7 +18,7 @@ function orderCode(row) {
   const takeaway = isTakeawayOrder(row);
   const no = row.order_no != null ? row.order_no : (takeaway ? row.takeaway_no : null);
   if (no == null) return `#${row.id}`;
-  return formatNumberCode(takeaway ? 'T' : 'D', no);
+  return formatNumberCode(row.order_type === 'phone' ? 'P' : takeaway ? 'T' : 'D', no);
 }
 
 // "R-003" for a restock request; "#<id>" before the migration.
@@ -30,7 +30,8 @@ function restockCode(req) {
 
 function isTakeawayOrder(row) {
   if (!row) return false;
-  if (row.order_type === 'takeaway') return true;
+  // Phone orders (migrations/data_foundations.sql) are packed like take away.
+  if (row.order_type === 'takeaway' || row.order_type === 'phone') return true;
   return row.order_type == null && row.table_number == null;
 }
 
@@ -44,7 +45,7 @@ function orderView(row) {
       code,
       table: null,
       tableLabel: '-',
-      type: 'TAKE AWAY',
+      type: row.order_type === 'phone' ? 'PHONE ORDER' : 'TAKE AWAY',
       takeaway: true,
       takeawayNo: code,
       customer: row.customer_name || null,

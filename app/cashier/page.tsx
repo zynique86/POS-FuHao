@@ -5,7 +5,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { supabase } from '@/lib/supabase';
-import { loadCategories } from '@/lib/categories';
 import {
   fetchOpenShift,
   openShift,
@@ -14,18 +13,19 @@ import {
   type Shift,
 } from '@/lib/shifts';
 import {
-  stationForCategory,
+  PAY_METHOD_LABELS,
   type Order as BaseOrder,
   type OrderItem,
   type Payment,
   type PayMethod,
 } from '@/lib/types';
-import { removeOrder, changeTable, logItemRemoval } from '@/lib/order-actions';
+import { removeOrder, changeTable } from '@/lib/order-actions';
 import { sizeFromOptions } from '@/lib/modifiers';
-import { isTakeaway, orderCode, orderLabel, orderShortLabel, orderTypeOf, pricingSettingsFor, takeawayNumber } from '@/lib/order-type';
+import { isTakeaway, orderCode, orderLabel, orderShortLabel, takeawayNumber } from '@/lib/order-type';
 import { businessDayStartISO } from '@/lib/datetime';
 import { useSettings } from '@/lib/use-settings';
-import { roundToNearest5Sen } from '@/lib/pricing';
+import { cashDue } from '@/lib/pricing';
+import { newRequestKey } from '@/lib/request-key';
 import { buildDuitNowPayload } from '@/lib/duitnow';
 import { QRCodeSVG } from 'qrcode.react';
 import { PrinterTestButton } from '@/components/printer-test';
@@ -45,6 +45,17 @@ const PAID_TODAY_LIMIT = 20;
 
 // Net total for one payment method on an order, summing every row (so
 // split bills count) and letting negative amounts (refunds) subtract.
+// What a refund gives back, per method (each split payment is reversed on
+// its own method by refund_order()).
+function refundSplit(order: Order): [string, number][] {
+  const m = new Map<string, number>();
+  for (const p of order.payments ?? []) {
+    if (p.status !== 'succeeded') continue;
+    m.set(p.method, (m.get(p.method) ?? 0) + Number(p.amount));
+  }
+  return [...m.entries()].filter(([, a]) => Math.abs(a) >= 0.005);
+}
+
 function sumByMethod(payments: Payment[], method: PayMethod): number {
   return payments
     .filter((p) => p.method === method)
@@ -754,7 +765,9 @@ function RefundModal({
           RM {Number(order.total).toFixed(2)}
         </p>
         <p className="text-xs text-[var(--ink-500)] mt-1">
-          Original method: {order.payment_method ?? 'cash'}
+          Goes back the way it was paid:{' '}
+          {refundSplit(order).map(([m, a]) => `${PAY_METHOD_LABELS[m as PayMethod]?.label ?? m} RM ${a.toFixed(2)}`).join(' · ') ||
+            (order.payment_method ?? 'cash')}
         </p>
       </div>
 
@@ -1236,25 +1249,29 @@ function PayModal({
   const [method, setMethod] = useState<PayMethod | null>(null);
   const [received, setReceived] = useState('');
   const [busy, setBusy] = useState(false);
+  const settings = useSettings();
+  // 5 sen rounding is for cash only; card / QR are charged the exact amount.
+  const cash = cashDue(amount, settings);
+  // One request key per payment attempt: a double tap or a retry after a
+  // dropped connection returns the first result instead of paying twice.
+  const requestKey = useRef<string>(newRequestKey());
 
   async function confirm() {
-    if (!method) return;
+    if (!method || busy) return;
     setBusy(true);
     const receivedNum = method === 'cash' ? Number(received) : amount;
-    const change = method === 'cash' ? Math.max(0, receivedNum - amount) : 0;
 
     // One atomic RPC: insert the payment, sum it against the order total,
-    // and — if that covers the bill — mark the order paid and queue the
-    // receipt, all under a row lock on the order. Two devices racing to pay
-    // the same order can no longer both insert a full payment before either
-    // side marks it paid; the second call sees paid_at already set and
-    // raises instead of double-charging.
+    // and — if that covers the bill — mark the order paid, give it the next
+    // receipt number and queue the receipt, all under a row lock on the
+    // order. Cash is rounded to 5 sen inside the database.
     const { error } = await supabase.rpc('record_payment', {
       p_order_id: order.id,
       p_method: method,
       p_amount: amount,
       p_received: receivedNum,
-      p_change_given: change,
+      p_change_given: null,
+      p_client_ref: requestKey.current,
     });
     if (error) {
       alert('Payment failed: ' + error.message);
@@ -1286,6 +1303,18 @@ function PayModal({
 
       {method === 'cash' && (
         <div>
+          {cash.rounding !== 0 && (
+            <div className="mb-3 p-3 rounded-2xl bg-[var(--cream-100)] text-sm">
+              <div className="flex justify-between text-[var(--ink-600)]">
+                <span>Cash rounding (5 sen)</span>
+                <span className="font-mono">{cash.rounding > 0 ? '+' : '−'}RM {Math.abs(cash.rounding).toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between font-bold text-[var(--ink-900)] mt-1">
+                <span>Collect in cash</span>
+                <span className="font-mono">RM {cash.due.toFixed(2)}</span>
+              </div>
+            </div>
+          )}
           <label className="block text-xs uppercase tracking-widest text-[var(--ink-500)] mb-2 font-semibold">
             Cash received
           </label>
@@ -1294,21 +1323,21 @@ function PayModal({
             step="0.05"
             value={received}
             onChange={(e) => setReceived(e.target.value)}
-            placeholder={amount.toFixed(2)}
+            placeholder={cash.due.toFixed(2)}
             className="w-full px-4 py-4 text-3xl font-mono border-2 border-[var(--ink-200)] rounded-2xl mb-3 focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)]"
             autoFocus
           />
-          {received && Number(received) >= amount && (
+          {received && Number(received) + 0.001 >= cash.due && (
             <div className="text-center mb-3 p-4 rounded-2xl bg-[var(--jade-100)]">
               <p className="text-xs uppercase tracking-widest text-[var(--jade-600)] font-semibold">
                 Change to return
               </p>
               <p className="text-3xl font-bold font-mono text-[var(--jade-600)] mt-1">
-                RM {(Number(received) - amount).toFixed(2)}
+                RM {Math.max(0, Number(received) - cash.due).toFixed(2)}
               </p>
             </div>
           )}
-          <ConfirmBtn onClick={confirm} disabled={busy || !received || Number(received) < amount} busy={busy}>
+          <ConfirmBtn onClick={confirm} disabled={busy || !received || Number(received) + 0.001 < cash.due} busy={busy}>
             Confirm Cash Payment
           </ConfirmBtn>
         </div>
@@ -1607,76 +1636,21 @@ function VoidModal({
     if (!item) return;
     setBusy(true);
     setErr(null);
-    const { data: userRes } = await supabase.auth.getUser();
-    const by = userRes?.user?.email ?? 'staff';
-
-    const { error: voidErr } = await supabase
-      .from('order_items')
-      .update({
-        voided_at: new Date().toISOString(),
-        void_reason: reason.trim(),
-        voided_by: by,
-      })
-      .eq('id', itemId);
+    // One atomic database step (void_order_item): marks the line removed
+    // with who + why, recomputes the bill at the rates this order was
+    // charged at, sends the void slip to the station that cooked it and
+    // writes the order log.  A sized dish is logged as "Fried Rice (2 people 2人份)".
+    const removedSize = sizeFromOptions(item.options);
+    const { error: voidErr } = await supabase.rpc('void_order_item', {
+      p_item_id: itemId,
+      p_reason: reason.trim(),
+      p_item_label: removedSize ? `${item.name_snapshot} (${removedSize})` : item.name_snapshot,
+    });
     if (voidErr) {
       alert('Remove failed: ' + voidErr.message);
       setBusy(false);
       return;
     }
-
-    const { data: remaining } = await supabase
-      .from('order_items')
-      .select('qty, price_at_time, voided_at')
-      .eq('order_id', order.id);
-    const activeSubtotal = (remaining ?? [])
-      .filter((r) => !r.voided_at)
-      .reduce((s, r) => s + Number(r.price_at_time) * r.qty, 0);
-
-    const { computeBreakdown } = await import('@/lib/pricing');
-    const { fetchSettings } = await import('@/lib/settings');
-    const s = await fetchSettings();
-    // Take away orders carry no service charge.
-    const b = computeBreakdown(activeSubtotal, pricingSettingsFor(s, orderTypeOf(order)), Number(order.discount) || 0);
-
-    await supabase.from('orders').update({
-      subtotal: b.subtotal,
-      service_charge: b.service_charge,
-      tax: b.tax,
-      rounding: b.rounding,
-      total: b.total,
-    }).eq('id', order.id);
-
-    // Void notice — route to the station that was cooking the item.
-    // Routing follows the same CATEGORY-based rule as new orders so a
-    // "no shrimp har gow" void reaches the cashier printer (where the
-    // dim sum was plated), not the back kitchen.
-    const menuItemId = item?.menu_item_id ?? -1;
-    const { data: menuRow } = await supabase
-      .from('menu_items')
-      .select('category')
-      .eq('id', menuItemId)
-      .maybeSingle();
-    await loadCategories(true);
-    // Custom lines have no menu row — use the category they were rung up under.
-    const voidStation = stationForCategory(menuRow?.category ?? item?.category);
-
-    await supabase.from('print_jobs').insert({
-      order_id: order.id,
-      kind: 'void',
-      station: voidStation,
-      payload: { item_id: itemId, reason: reason.trim() },
-    });
-
-    // Record who removed which item + why in the shared order log.
-    // A sized dish is logged as "Fried Rice (2 people 2人份)".
-    const removedSize = sizeFromOptions(item.options);
-    await logItemRemoval(
-      order.id,
-      order.table_number,
-      removedSize ? `${item.name_snapshot} (${removedSize})` : item.name_snapshot,
-      item.qty,
-      reason.trim()
-    );
 
     setBusy(false);
     onDone();
@@ -1733,7 +1707,6 @@ function DiscountModal({
   onCancel: () => void;
   onDone: () => void;
 }) {
-  const settings = useSettings();
   const [mode, setMode] = useState<'pct' | 'amount'>('amount');
   const [value, setValue] = useState<string>(
     Number(order.discount) > 0 ? String(order.discount) : ''
@@ -1756,11 +1729,14 @@ function DiscountModal({
 
   const round2 = (n: number) => Math.round(n * 100) / 100;
   const newGross = Math.max(0, grossBeforeDiscount - discount);
-  const rounded = settings.round_to_5_sen ? roundToNearest5Sen(newGross) : round2(newGross);
-  const rounding = round2(rounded - newGross);
-  const newTotal = rounded;
+  // No rounding here: 5 sen rounding is applied only when paying cash.
+  const newTotal = round2(newGross);
 
   async function apply(clear: boolean = false) {
+    if (!clear && discount > 0 && !reason.trim()) {
+      setErr('A reason is required for a discount (it is saved in Order logs).');
+      return;
+    }
     setBusy(true);
     setErr(null);
     try {
@@ -1849,12 +1825,6 @@ function DiscountModal({
           <div className="flex justify-between text-[var(--jade-600)] font-semibold">
             <span>Discount</span>
             <span className="font-mono">− RM {discount.toFixed(2)}</span>
-          </div>
-        )}
-        {rounding !== 0 && (
-          <div className="flex justify-between text-[var(--ink-600)]">
-            <span>Rounding</span>
-            <span className="font-mono">RM {rounding.toFixed(2)}</span>
           </div>
         )}
         <div className="flex justify-between text-lg font-bold text-[var(--ink-900)] pt-1 border-t border-[var(--cream-300)]">
