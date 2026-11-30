@@ -63,10 +63,10 @@ function build(data) {
 
   // --- Header strip -------------------------------------------------------
   out.push({ rule: '=' });
-  out.push({ text: twoCol(headerLabel, `TICKET #: ${ticketNumber(order.id)}`, WIDTH), bold: true });
+  out.push({ text: twoCol(headerLabel, `TICKET #: ${order.code || ticketNumber(order.id)}`, WIDTH), bold: true });
   out.push({ rule: '-' });
 
-  const table   = order.tableLabel || (order.table != null ? `T-${order.table}` : '-');
+  const table   = order.tableLabel || (order.table != null ? String(order.table) : '-');
   const orderType = order.type || 'Dine-In';
   const timeStr = fmtTime(now, tz);
   const server  = order.server || '-';

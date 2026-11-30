@@ -25,6 +25,7 @@ type OrderRow = {
   table_number: number | null;
   order_type?: 'dine_in' | 'takeaway';
   takeaway_no?: number | null;
+  order_no?: number | null;
   customer_name?: string | null;
   total: number;
   subtotal: number | null;
@@ -450,7 +451,6 @@ export default function Dashboard() {
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-semibold text-[var(--ink-900)]">
                           {orderLabel(o)}
-                          <span className="ml-2 text-[10px] text-[var(--ink-400)] font-mono">#{o.id}</span>
                         </p>
                         <p className={`text-xs ${isOld ? 'text-[var(--brand-700)] font-semibold' : 'text-[var(--ink-500)]'}`}>
                           {mins < 1 ? 'just now' : mins === 1 ? '1 min ago' : `${mins} min ago`}

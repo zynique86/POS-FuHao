@@ -22,7 +22,7 @@ import {
 } from '@/lib/types';
 import { removeOrder, changeTable, logItemRemoval } from '@/lib/order-actions';
 import { sizeFromOptions } from '@/lib/modifiers';
-import { isTakeaway, orderLabel, orderShortLabel, orderTypeOf, pricingSettingsFor, takeawayNumber } from '@/lib/order-type';
+import { isTakeaway, orderCode, orderLabel, orderShortLabel, orderTypeOf, pricingSettingsFor, takeawayNumber } from '@/lib/order-type';
 import { businessDayStartISO } from '@/lib/datetime';
 import { useSettings } from '@/lib/use-settings';
 import { roundToNearest5Sen } from '@/lib/pricing';
@@ -745,7 +745,7 @@ function RefundModal({
   }
 
   return (
-    <ModalShell onClose={onCancel} title="Refund order" sub={`${orderLabel(order)} · Order #${order.id}`}>
+    <ModalShell onClose={onCancel} title="Refund order" sub={orderLabel(order)}>
       <div className="bg-[var(--brand-50)] border border-[var(--brand-100)] rounded-2xl p-4 mb-4 text-center">
         <p className="text-xs uppercase tracking-widest text-[var(--ink-500)] font-semibold">
           Refunding
@@ -816,7 +816,7 @@ function ChangeTableModal({
   }
 
   return (
-    <ModalShell onClose={onCancel} title="Change table" sub={`Order #${order.id}`}>
+    <ModalShell onClose={onCancel} title="Change table" sub={orderCode(order)}>
       <div className="flex items-center justify-center gap-4 mb-5">
         <div className="text-center">
           <p className="text-[10px] uppercase tracking-widest text-[var(--ink-500)] font-semibold">From</p>
@@ -891,7 +891,7 @@ function RemoveOrderModal({
   }
 
   return (
-    <ModalShell onClose={onCancel} title="Remove order" sub={`${orderLabel(order)} · Order #${order.id}`}>
+    <ModalShell onClose={onCancel} title="Remove order" sub={orderLabel(order)}>
       <div className="bg-[var(--brand-50)] border border-[var(--brand-100)] rounded-2xl p-4 mb-4 text-center">
         <p className="text-sm text-[var(--ink-700)]">
           This removes the whole order ({activeCount} item{activeCount === 1 ? '' : 's'}) from the
@@ -1006,7 +1006,9 @@ function UnpaidCard({ order, onOpen }: { order: Order; onOpen: () => void }) {
             <p className="text-2xl font-bold text-[var(--ink-900)]">{order.table_number}</p>
           </div>
         )}
-        <span className="text-[10px] text-[var(--ink-400)] font-mono">#{order.id}</span>
+        {!isTakeaway(order) && (
+          <span className="text-sm font-bold text-[var(--ink-700)] font-mono">{orderCode(order)}</span>
+        )}
       </div>
       <p className="text-xs text-[var(--ink-500)] mb-1">
         {active.length} item{active.length === 1 ? '' : 's'}
@@ -1041,8 +1043,10 @@ function PaidChip({ order, onOpen }: { order: Order; onOpen: () => void }) {
       style={{ boxShadow: 'var(--shadow-sm)' }}
     >
       <div className="flex items-baseline justify-between">
-        <span className="font-bold text-[var(--ink-800)] text-sm">{orderShortLabel(order)}</span>
-        <span className="text-[10px] text-[var(--ink-400)] font-mono">#{order.id}</span>
+        <span className="font-bold text-[var(--ink-800)] text-sm font-mono">{orderShortLabel(order)}</span>
+        <span className="text-[10px] text-[var(--ink-500)] truncate ml-2">
+          {isTakeaway(order) ? order.customer_name || 'Take away' : `Table ${order.table_number ?? '—'}`}
+        </span>
       </div>
       <div className="font-mono text-xs text-[var(--brand-700)] font-bold mt-1">
         RM {Number(order.total).toFixed(2)}
@@ -1084,7 +1088,7 @@ function OrderMenuModal({
     <ModalShell
       onClose={onClose}
       title={orderLabel(order)}
-      sub={`Order #${order.id}${isTakeaway(order) && order.customer_phone ? ` · 📞 ${order.customer_phone}` : ''}`}
+      sub={isTakeaway(order) && order.customer_phone ? `📞 ${order.customer_phone}` : undefined}
     >
       <ul className="space-y-1 mb-4 text-sm max-h-64 overflow-y-auto -mx-1 px-1">
         {order.items.map((i) => {
@@ -1263,7 +1267,7 @@ function PayModal({
   }
 
   return (
-    <ModalShell onClose={onCancel} title={orderLabel(order)} sub={label ? label : `Order #${order.id}`}>
+    <ModalShell onClose={onCancel} title={orderLabel(order)} sub={label ? label : orderCode(order)}>
       <div className="text-center mb-6 py-5 rounded-2xl"
            style={{ background: 'linear-gradient(135deg, var(--brand-50), var(--cream-100))' }}>
         <p className="text-xs uppercase tracking-widest text-[var(--ink-500)]">Amount due</p>
@@ -1311,7 +1315,7 @@ function PayModal({
       )}
 
       {method === 'duitnow_qr' && (
-        <DuitNowPanel amount={amount} orderId={order.id} busy={busy} onConfirm={confirm} />
+        <DuitNowPanel amount={amount} orderId={order.id} code={orderCode(order)} busy={busy} onConfirm={confirm} />
       )}
 
       {method === 'card' && (
@@ -1354,11 +1358,13 @@ function PayModal({
 function DuitNowPanel({
   amount,
   orderId,
+  code,
   busy,
   onConfirm,
 }: {
   amount: number;
   orderId: number;
+  code: string;
   busy: boolean;
   onConfirm: () => void;
 }) {
@@ -1417,7 +1423,7 @@ function DuitNowPanel({
           Payment Received — Confirm
         </ConfirmBtn>
         {fullScreen && (
-          <QrFullScreen url={shopQrUrl} amount={amount} orderId={orderId} onClose={() => setFullScreen(false)} />
+          <QrFullScreen url={shopQrUrl} amount={amount} code={code} onClose={() => setFullScreen(false)} />
         )}
       </div>
     );
@@ -1440,7 +1446,7 @@ function DuitNowPanel({
       </div>
       {ready && payload ? (
         <p className="text-xs text-[var(--ink-400)] mb-4">
-          RM {amount.toFixed(2)} · DuitNow · Order #{orderId}
+          RM {amount.toFixed(2)} · DuitNow · Order {code}
         </p>
       ) : (
         <p className="text-xs text-[var(--ink-400)] mb-4">
@@ -1462,12 +1468,12 @@ function DuitNowPanel({
 function QrFullScreen({
   url,
   amount,
-  orderId,
+  code,
   onClose,
 }: {
   url: string;
   amount: number;
-  orderId: number;
+  code: string;
   onClose: () => void;
 }) {
   useEffect(() => {
@@ -1492,7 +1498,7 @@ function QrFullScreen({
         <p className="text-base md:text-xl uppercase tracking-widest text-[var(--ink-500)] font-semibold">Please pay</p>
         <p className="text-5xl md:text-7xl font-bold font-mono text-[var(--brand-700)] mt-1">RM {amount.toFixed(2)}</p>
         <p className="text-sm md:text-base text-[var(--ink-500)] mt-3">Scan with Touch &apos;n Go or any banking app</p>
-        <p className="text-xs text-[var(--ink-400)] font-mono mt-1">Order #{orderId}</p>
+        <p className="text-xs text-[var(--ink-400)] font-mono mt-1">Order {code}</p>
       </div>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
@@ -1677,7 +1683,7 @@ function VoidModal({
   }
 
   return (
-    <ModalShell onClose={onCancel} title="Remove item" sub={`${orderLabel(order)} · Order #${order.id}`}>
+    <ModalShell onClose={onCancel} title="Remove item" sub={orderLabel(order)}>
       <div className="bg-[var(--brand-50)] border border-[var(--brand-100)] rounded-2xl p-4 mb-4">
         <p className="text-[var(--ink-800)]">
           <span className="font-mono text-[var(--ink-500)]">{item.qty}×</span>{' '}

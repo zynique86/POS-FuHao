@@ -35,6 +35,9 @@ export async function requestRestock(
     station: 'kitchen',
     payload: {
       restock_id: data.id,
+      // Daily number set by the database (migrations/order_numbers.sql);
+      // printed as R-003.  Missing before that migration runs.
+      restock_no: data.restock_no ?? null,
       item_name: item.name_en,
       item_name_zh: item.name_zh,
       qty_wanted: qtyWanted,

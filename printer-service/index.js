@@ -19,7 +19,7 @@ const { createClient } = require('@supabase/supabase-js');
 const iconv = require('iconv-lite');
 const { createDriver } = require('./drivers');
 const layouts = require('./layouts');
-const { orderView, isTakeawayOrder } = require('./layouts/order-type');
+const { orderView, isTakeawayOrder, orderCode, restockCode } = require('./layouts/order-type');
 
 // ---------------------------------------------------------------------------
 // Keep the service alive no matter what.
@@ -393,11 +393,13 @@ async function handleOrderSummary(job, station) {
     shopName: settings.shop_name,
     shopNameZh: settings.shop_name_zh,
     tableNumber: order.table_number,
-    // "Table 5" or "TAKE AWAY #3 · Ali" for the customer copy header.
+    // "Table 5" or "TAKE AWAY Ali" for the customer copy header; the
+    // order number (D-012 / T-005) prints beside it.
     tableLabel: isTakeawayOrder(order)
-      ? `TAKE AWAY #${order.takeaway_no ?? order.id}${order.customer_name ? ` ${order.customer_name}` : ''}`
+      ? `TAKE AWAY${order.customer_name ? ` ${order.customer_name}` : ''}`
       : `Table ${order.table_number}`,
     orderId: order.id,
+    orderCode: orderCode(order),
     when: new Date().toLocaleString('en-MY'),
     takenByName: order.taken_by_name,
     items: items.map(itemView),
@@ -486,10 +488,12 @@ async function handleVoid(job, station) {
   if (!itemId) return;
   const { data: item } = await supabase.from('order_items').select('*').eq('id', itemId).single();
   if (!item) return;
+  const { data: order } = await supabase.from('orders').select('*').eq('id', item.order_id).maybeSingle();
 
   await driverFor(station).printVoid({
     time: new Date().toLocaleTimeString('en-MY'),
     orderId: item.order_id,
+    orderCode: order ? orderCode(order) : `#${item.order_id}`,
     qty: item.qty,
     name: item.name_snapshot,
     nameZh: item.name_zh_snapshot,
@@ -510,6 +514,7 @@ async function handleRefund(job, station) {
   await driverFor(station).printRefund({
     when: new Date().toLocaleString('en-MY'),
     orderId: order.id,
+    orderCode: orderCode(order),
     amount: Number(job.payload?.amount ?? order.total) || 0,
     method: order.payment_method || 'cash',
     reason: job.payload?.reason || 'no reason given',
@@ -530,6 +535,7 @@ async function handleRestock(job, station) {
     stationLabel: STATION_LABELS[station] || station.toUpperCase(),
     request: {
       id: p.restock_id,
+      code: p.restock_no != null ? restockCode({ id: p.restock_id, restock_no: p.restock_no }) : null,
       name,
       nameZh: p.item_name_zh,
       qty: p.qty_wanted,

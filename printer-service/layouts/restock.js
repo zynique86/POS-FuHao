@@ -24,13 +24,13 @@ function build(data) {
     now = new Date(),
   } = data || {};
 
-  const { id, name = '', nameZh, qty, note, by } = request;
+  const { id, code, name = '', nameZh, qty, note, by } = request;
 
   const out = [];
 
   // --- Header strip --------------------------------------------------------
   out.push({ rule: '=' });
-  out.push({ text: twoCol(headerLabel, `TICKET #: ${ticketNumber(id)}`, WIDTH), bold: true });
+  out.push({ text: twoCol(headerLabel, `TICKET #: ${code || ticketNumber(id)}`, WIDTH), bold: true });
   out.push({ rule: '-' });
 
   const timeStr = fmtTime(now, tz);
