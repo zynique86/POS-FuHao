@@ -21,12 +21,13 @@ export function todayISODate(): string {
   return businessTodayISO();
 }
 
-// Fetch the open (not-yet-closed) shift for the given business date.
-export async function fetchOpenShift(dateISO: string): Promise<Shift | null> {
+// Fetch the shift that is still open, whatever day it was opened.  A late
+// shift opened at 6 PM stays the open shift after midnight until someone
+// closes it (it used to vanish at 12 AM because it was looked up by date).
+export async function fetchOpenShift(): Promise<Shift | null> {
   const { data } = await supabase
     .from('shift_opens')
     .select('*')
-    .eq('business_date', dateISO)
     .is('closed_at', null)
     .order('opened_at', { ascending: false })
     .limit(1);
@@ -42,6 +43,21 @@ export async function fetchShiftForDate(dateISO: string): Promise<Shift | null> 
     .order('opened_at', { ascending: false })
     .limit(1);
   return (data?.[0] as Shift) ?? null;
+}
+
+// Cash taken since the shift opened: every cash payment (5 sen rounding
+// included) minus cash refunds, straight from the payments table so no
+// order is left out however busy the day was.
+export async function fetchCashSince(sinceISO: string): Promise<number> {
+  const { data, error } = await supabase
+    .from('payments')
+    .select('amount')
+    .eq('method', 'cash')
+    .gte('created_at', sinceISO)
+    .limit(10000);
+  if (error) throw error;
+  const sum = (data ?? []).reduce((s, p) => s + Number(p.amount), 0);
+  return Math.round(sum * 100) / 100;
 }
 
 export async function openShift(openingFloat: number, openedBy: string): Promise<Shift | null> {
