@@ -7,9 +7,9 @@ import { createPortal } from 'react-dom';
 import { supabase } from '@/lib/supabase';
 import {
   fetchOpenShift,
+  fetchCashSince,
   openShift,
   closeShift,
-  todayISODate,
   type Shift,
 } from '@/lib/shifts';
 import {
@@ -56,12 +56,6 @@ function refundSplit(order: Order): [string, number][] {
   return [...m.entries()].filter(([, a]) => Math.abs(a) >= 0.005);
 }
 
-function sumByMethod(payments: Payment[], method: PayMethod): number {
-  return payments
-    .filter((p) => p.method === method)
-    .reduce((s, p) => s + Number(p.amount), 0);
-}
-
 type Screen =
   | { kind: 'closed' }
   | { kind: 'menu'; orderId: number }
@@ -101,7 +95,7 @@ export default function CashierPage() {
   }
 
   async function refreshShift() {
-    setShift(await fetchOpenShift(todayISODate()));
+    setShift(await fetchOpenShift());
   }
 
   async function loadAll() {
@@ -238,15 +232,20 @@ export default function CashierPage() {
     }));
   }, [paidOrders, items, payments]);
 
-  // Cash sales this shift → used for expected drawer close.
-  // Sum every cash payment on the order so split bills count, and net out
-  // refunds (stored as negative-amount payments) rather than silently
-  // dropping them by taking only the first match.
-  const cashSalesToday = useMemo(() => {
-    return paidToday.reduce((s, o) => {
-      return s + sumByMethod(o.payments, 'cash');
-    }, 0);
-  }, [paidToday]);
+  // Cash taken since the shift opened → expected drawer at close.  Read from
+  // the payments table (not the "paid today" list, which only holds the
+  // latest 20 orders) and counted from the shift's own start time, so a
+  // shift that runs past midnight keeps adding up.  Refunds paid back in
+  // cash are negative payments and come off automatically.
+  const [cashSalesToday, setCashSalesToday] = useState(0);
+  useEffect(() => {
+    if (!shift) return;
+    let cancelled = false;
+    fetchCashSince(shift.opened_at)
+      .then((v) => { if (!cancelled) setCashSalesToday(v); })
+      .catch((e) => console.error('cash since shift open failed:', e));
+    return () => { cancelled = true; };
+  }, [shift, payments]);
 
   const activeOrder =
     screen.kind === 'closed'
