@@ -26,6 +26,7 @@ export default function AdminPage() {
         </div>
         <nav className="flex flex-wrap gap-2 no-print">
           <NavCard href="/admin/menu"           emoji="🥟" label="Menu" />
+          <NavCard href="/admin/restock-items"  emoji="🔥" label="Restock List" />
           <NavCard href="/admin/expenses"       emoji="💰" label="Daily Expenses" />
           <NavCard href="/admin/z-report"       emoji="📋" label="Daily Closing" />
           <NavCard href="/admin/monthly-report" emoji="📊" label="Monthly Report" />

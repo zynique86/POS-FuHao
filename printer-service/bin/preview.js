@@ -108,6 +108,7 @@ function previewRestock() {
       name: 'Har Gow',
       nameZh: '蝦餃',
       qty: 20,
+      unit: 'baskets',
       note: 'Running low for lunch rush',
       by: 'Alex',
     },
