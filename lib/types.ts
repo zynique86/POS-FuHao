@@ -12,6 +12,15 @@ export type ItemModifier = {
   price?: number;
 };
 
+// A fixed-price portion size, e.g. "2 people" 2人份 RM13.00.  When an item
+// has sizes, the waiter must pick one on the POS and its price replaces the
+// item's base price.  Prices need not be linear (1 = 7.00, 2 = 13.00).
+export type PortionSize = {
+  label: string;     // English, e.g. "2 people"
+  label_zh: string;  // Chinese (may be empty), e.g. "2人份"
+  price: number;     // RM for ONE plate of this size
+};
+
 export type MenuItem = {
   id: number;
   name_en: string;
@@ -32,6 +41,9 @@ export type MenuItem = {
   // Order on the POS inside its category (low first).  Set in Admin > Menu >
   // Reorder.  Column added by migrations/menu_item_order.sql.
   position?: number;
+  // Portion sizes with their own fixed prices.  Empty / missing = the item
+  // has one price as before.  Column added by migrations/portion_sizes.sql.
+  portion_sizes?: PortionSize[] | null;
 };
 
 // Where a print job lands. Kitchen and bar are prep stations;

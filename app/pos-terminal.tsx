@@ -20,6 +20,7 @@ import { findCategory, sortByCategoryOrder, sortMenuItems, useMenuCategories } f
 import {
   addonPrice, addonTag, modifierName, modifierOptionText,
   platePrice, shareDiscount, shareOptionText, ADDONS_PER_PAX,
+  portionSizes, sizeName, sizeOptionText, sizePriceRange,
 } from '@/lib/modifiers';
 import { pricingSettingsFor, takeawayFeeFor, TAKEAWAY_TAG } from '@/lib/order-type';
 
@@ -301,11 +302,16 @@ export default function POSTerminal({
   function addLineToCart(line: CartLine) {
     // If a matching plain line (no options, no note) already exists, just
     // bump its qty. Otherwise add as a new line so notes stay distinct.
-    const isPlain = !line.custom && line.options.length === 0 && !line.note.trim();
+    // Lines with the same choices (e.g. the same portion size and
+    // modifiers, no note) merge too, so tapping "2 people" twice gives one
+    // line of 2 instead of two lines of 1.
+    const isPlain = !line.custom && !line.note.trim();
+    const sameOptions = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
     setCart((prev) => {
       if (isPlain) {
         const existing = prev.find(
-          (l) => !l.custom && l.item.id === line.item.id && l.options.length === 0 && !l.note.trim()
+          (l) => !l.custom && l.item.id === line.item.id && sameOptions(l.options, line.options)
+            && l.unitPrice === line.unitPrice && !l.note.trim()
             && !!l.takeaway === !!line.takeaway
         );
         if (existing) {
@@ -909,10 +915,26 @@ function MenuButton({ item, onAdd }: { item: MenuItem; onAdd: () => void }) {
           )}
         </div>
         <div className="mt-2.5 md:mt-3 flex items-center justify-between gap-2">
-          <span className="text-[var(--brand-700)] font-mono font-bold text-sm md:text-base whitespace-nowrap">
-            RM {Number(item.price).toFixed(2)}
-            {item.price_cold != null && ` / ${Number(item.price_cold).toFixed(2)}`}
-          </span>
+          {(() => {
+            const range = sizePriceRange(item);
+            if (range) {
+              return (
+                // "from RM 7.00": a full range doesn't fit on narrow cards.
+                <span className="text-[var(--brand-700)] font-mono font-bold text-sm md:text-base whitespace-nowrap">
+                  {range.max > range.min && (
+                    <span className="font-sans text-[11px] font-semibold text-[var(--ink-500)]">from </span>
+                  )}
+                  RM {range.min.toFixed(2)}
+                </span>
+              );
+            }
+            return (
+              <span className="text-[var(--brand-700)] font-mono font-bold text-sm md:text-base whitespace-nowrap">
+                RM {Number(item.price).toFixed(2)}
+                {item.price_cold != null && ` / ${Number(item.price_cold).toFixed(2)}`}
+              </span>
+            );
+          })()}
           <span
             className="text-sm font-bold w-7 h-7 md:w-8 md:h-8 rounded-full flex items-center justify-center text-white shrink-0"
             style={{
@@ -1240,17 +1262,29 @@ function ItemOptionsModal({
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [note, setNote] = useState('');
   const [takeaway, setTakeaway] = useState(false);
+  // Portion sizes (e.g. 1 person / 2 people / 3 people), each with its own
+  // fixed price.  The waiter must pick one; its price replaces the base
+  // price, and hot/cold and shared plate don't apply.
+  const sizes = portionSizes(item);
+  const hasSizes = sizes.length > 0;
+  const [sizeIdx, setSizeIdx] = useState<number | null>(sizes.length === 1 ? 0 : null);
+  const size = hasSizes && sizeIdx != null ? sizes[sizeIdx] : null;
+  const needsSize = hasSizes && !size;
   // Drinks with a cold price get a Hot/Cold choice (defaults to Hot).
-  const hasHotCold = item.price_cold != null;
+  const hasHotCold = item.price_cold != null && !hasSizes;
   const [temp, setTemp] = useState<'hot' | 'cold'>('hot');
-  const basePrice = Number(hasHotCold && temp === 'cold' ? item.price_cold : item.price);
+  const basePrice = size
+    ? size.price
+    : hasSizes
+    ? 0
+    : Number(hasHotCold && temp === 'cold' ? item.price_cold : item.price);
   const mods = Array.isArray(item.options_available) ? item.options_available : [];
   // Picked modifiers in menu order, so the saved text is stable.
   const chosen = mods.filter((_, idx) => selected.has(idx));
   const addonTotal = chosen.reduce((s, m) => s + addonPrice(m), 0);
   // Shared plate ("cook as pax"): one plate for `pax` people, each paying
   // base − share discount.  pax 1 = a normal plate at full price.
-  const discount = shareDiscount(item);
+  const discount = hasSizes ? 0 : shareDiscount(item);
   const [pax, setPax] = useState(1);
   const sharing = discount > 0 && pax > 1;
   const perPax = Math.round(((Math.max(0, basePrice - discount)) + (ADDONS_PER_PAX ? addonTotal : 0)) * 100) / 100;
@@ -1267,6 +1301,7 @@ function ItemOptionsModal({
   }
 
   function submit() {
+    if (needsSize) return;
     const tempLabel = hasHotCold ? (temp === 'cold' ? 'Cold 冰' : 'Hot 热') : null;
     const line: CartLine = {
       key: `${item.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -1274,7 +1309,8 @@ function ItemOptionsModal({
       qty,
       unitPrice,
       options: [
-        // Shared plate first so the kitchen sees the portion size straight away.
+        // Portion size / shared plate first so the kitchen sees it straight away.
+        ...(size ? [sizeOptionText(size)] : []),
         ...(sharing ? [shareOptionText(pax, perPax)] : []),
         ...(tempLabel ? [tempLabel] : []),
         ...chosen.map(modifierOptionText),
@@ -1291,6 +1327,37 @@ function ItemOptionsModal({
         <div className="w-full aspect-[4/2] rounded-2xl overflow-hidden mb-4 bg-[var(--cream-100)]">
           <img src={item.image_url} alt="" className="w-full h-full object-cover" />
         </div>
+      )}
+
+      {hasSizes && (
+        <>
+          <p className="block text-xs uppercase tracking-widest text-[var(--ink-500)] mb-2 font-semibold">
+            Portion size {needsSize && <span className="text-[var(--brand-600)] normal-case tracking-normal">· pick one</span>}
+          </p>
+          <div className={`grid gap-2 mb-4 ${sizes.length === 2 ? 'grid-cols-2' : sizes.length === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3'}`}>
+            {sizes.map((s, idx) => {
+              const active = sizeIdx === idx;
+              return (
+                <button
+                  key={`${s.label}-${idx}`}
+                  onClick={() => setSizeIdx(idx)}
+                  aria-pressed={active}
+                  className={`py-3 px-2 rounded-xl text-sm font-bold transition flex flex-col items-center gap-0.5 ${
+                    active
+                      ? 'text-white'
+                      : 'bg-[var(--cream-100)] text-[var(--ink-700)] border border-[var(--ink-200)] hover:border-[var(--brand-400)]'
+                  }`}
+                  style={active ? { background: 'linear-gradient(135deg, var(--brand-600), var(--brand-800))' } : undefined}
+                >
+                  <span className="leading-tight text-center">{sizeName(s)}</span>
+                  <span className={`font-mono text-xs ${active ? 'text-white/90' : 'text-[var(--brand-700)]'}`}>
+                    RM {s.price.toFixed(2)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </>
       )}
 
       {hasHotCold && (
@@ -1444,10 +1511,10 @@ function ItemOptionsModal({
             RM {unitPrice.toFixed(2)} / plate
           </span>
         </div>
-      ) : addonTotal > 0 && (
+      ) : addonTotal > 0 && !needsSize && (
         <div className="mb-3 px-3 py-2 rounded-xl bg-[var(--cream-100)] text-sm text-[var(--ink-700)] flex justify-between gap-2">
           <span>
-            RM {basePrice.toFixed(2)} + add-ons RM {addonTotal.toFixed(2)}
+            {size ? `${size.label} ` : ''}RM {basePrice.toFixed(2)} + add-ons RM {addonTotal.toFixed(2)}
           </span>
           <span className="font-mono font-bold text-[var(--brand-700)]">
             RM {unitPrice.toFixed(2)} each
@@ -1457,8 +1524,10 @@ function ItemOptionsModal({
 
       <div className="grid grid-cols-2 gap-2">
         <SecondaryBtn onClick={onCancel}>Cancel</SecondaryBtn>
-        <PrimaryBtn onClick={submit}>
-          Add {qty > 1 ? `${qty}× ` : ''}· RM {(unitPrice * qty).toFixed(2)}
+        <PrimaryBtn onClick={submit} disabled={needsSize}>
+          {needsSize
+            ? 'Pick a size'
+            : `Add ${qty > 1 ? `${qty}× ` : ''}· RM ${(unitPrice * qty).toFixed(2)}`}
         </PrimaryBtn>
       </div>
     </ModalShell>

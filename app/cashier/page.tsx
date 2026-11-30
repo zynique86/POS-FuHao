@@ -21,6 +21,7 @@ import {
   type PayMethod,
 } from '@/lib/types';
 import { removeOrder, changeTable, logItemRemoval } from '@/lib/order-actions';
+import { sizeFromOptions } from '@/lib/modifiers';
 import { isTakeaway, orderLabel, orderShortLabel, orderTypeOf, pricingSettingsFor, takeawayNumber } from '@/lib/order-type';
 import { businessDayStartISO } from '@/lib/datetime';
 import { useSettings } from '@/lib/use-settings';
@@ -1661,7 +1662,15 @@ function VoidModal({
     });
 
     // Record who removed which item + why in the shared order log.
-    await logItemRemoval(order.id, order.table_number, item.name_snapshot, item.qty, reason.trim());
+    // A sized dish is logged as "Fried Rice (2 people 2人份)".
+    const removedSize = sizeFromOptions(item.options);
+    await logItemRemoval(
+      order.id,
+      order.table_number,
+      removedSize ? `${item.name_snapshot} (${removedSize})` : item.name_snapshot,
+      item.qty,
+      reason.trim()
+    );
 
     setBusy(false);
     onDone();
