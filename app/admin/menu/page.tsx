@@ -14,6 +14,7 @@ import {
   useMenuCategories,
   type MenuCategory,
 } from '@/lib/categories';
+import { ADMIN_MAIN } from '@/lib/admin-layout';
 import { addonPrice, addonTag } from '@/lib/modifiers';
 
 // Display metadata for the printer each category routes to.  Routing itself
@@ -260,7 +261,7 @@ export default function AdminMenuPage() {
   }
 
   return (
-    <main className="min-h-[calc(100vh-56px)] w-full max-w-[1200px] mx-auto px-4 md:px-6 py-6">
+    <main className={ADMIN_MAIN}>
       <AdminPageHeader
         title="Menu"
         right={
