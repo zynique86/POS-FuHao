@@ -100,11 +100,13 @@ export async function changeTable(
 // Removing a single item is one database step now: void_order_item() in
 // migrations/data_foundations.sql writes the order log itself.
 
-export async function listOrderLogs(limit = 200): Promise<OrderLog[]> {
-  const { data } = await supabase
+export async function listOrderLogs(limit = 200, actions?: readonly string[]): Promise<OrderLog[]> {
+  let q = supabase
     .from('order_logs')
     .select('*')
     .order('created_at', { ascending: false })
     .limit(limit);
+  if (actions && actions.length > 0) q = q.in('action', actions as string[]);
+  const { data } = await q;
   return (data ?? []) as OrderLog[];
 }

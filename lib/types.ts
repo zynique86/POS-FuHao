@@ -297,7 +297,15 @@ export type OrderLogAction =
   | 'discount'
   | 'refund'
   | 'menu_change'       // menu item added / price changed / archived (order_id null)
-  | 'settings_change';  // tax, service charge, rounding, fee (order_id null)
+  | 'settings_change'   // tax, service charge, rounding, fee (order_id null)
+  | 'reprint'           // customer receipt or bill reprinted
+  | 'shift_open'        // the rest are shop-wide (order_id null)
+  | 'shift_close'
+  | 'shift_change'
+  | 'expense'
+  | 'staff_change'      // staff login added/removed/edited in Supabase Auth
+  | 'login'
+  | 'logout';
 
 export type OrderLog = {
   id: number;
