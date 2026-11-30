@@ -1,6 +1,8 @@
 'use client';
 
-// Order action log — who removed an order or changed a table, and why.
+// Order and shop log — who removed, discounted or refunded an order, changed a
+// table, or changed menu prices or tax settings, and why.  It can be added to
+// but never edited or deleted (migrations/data_foundations.sql).
 // Read-only accountability trail; any signed-in user can view it.
 
 import { useEffect, useState } from 'react';
@@ -8,7 +10,7 @@ import { AdminPageHeader, EmptyState } from '@/components/ui';
 import { listOrderLogs } from '@/lib/order-actions';
 import { supabase } from '@/lib/supabase';
 import type { Order, OrderLog } from '@/lib/types';
-import { isTakeaway, orderCode } from '@/lib/order-type';
+import { isTakeaway, orderCode, orderTypeOf, ORDER_TYPE_LABEL } from '@/lib/order-type';
 import { ADMIN_MAIN } from '@/lib/admin-layout';
 
 export default function OrderLogsPage() {
@@ -51,7 +53,7 @@ export default function OrderLogsPage() {
       {loading ? (
         <p className="text-[var(--ink-500)]">Loading…</p>
       ) : logs.length === 0 ? (
-        <EmptyState emoji="📝" title="No actions yet" sub="Removals, table changes and custom items will show up here." />
+        <EmptyState emoji="📝" title="No actions yet" sub="Removals, discounts, refunds, table changes, custom items and menu or tax changes show up here." />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-2 md:gap-3 items-start">
           {logs.map((l) => (
@@ -78,7 +80,18 @@ function LogRow({ log, order }: { log: OrderLog; order?: Order }) {
       ? { label: '✕ Item removed', bg: 'var(--brand-50)', fg: 'var(--brand-700)' }
       : log.action === 'custom_item'
       ? { label: '✎ Custom item', bg: 'var(--jade-100)', fg: 'var(--jade-600)' }
+      : log.action === 'discount'
+      ? { label: '％ Discount', bg: 'var(--jade-100)', fg: 'var(--jade-600)' }
+      : log.action === 'refund'
+      ? { label: '↩ Refund', bg: 'var(--brand-50)', fg: 'var(--brand-700)' }
+      : log.action === 'menu_change'
+      ? { label: '🍽 Menu change', bg: 'var(--cream-200)', fg: 'var(--ink-700)' }
+      : log.action === 'settings_change'
+      ? { label: '⚙ Settings change', bg: 'var(--cream-200)', fg: 'var(--ink-700)' }
       : { label: '🔀 Table change', bg: 'var(--gold-400)/15', fg: 'var(--gold-600)' };
+  // Menu and settings changes aren't about one order.
+  const shopWide = log.action === 'menu_change' || log.action === 'settings_change';
+  const amount = log.details?.amount as number | undefined;
 
   return (
     <div
@@ -102,6 +115,10 @@ function LogRow({ log, order }: { log: OrderLog; order?: Order }) {
       </div>
 
       {/* Body */}
+      {shopWide ? (
+        <p className="text-sm text-[var(--ink-900)] font-semibold break-words">{log.reason}</p>
+      ) : (
+      <>
       <p className="text-sm text-[var(--ink-900)] font-semibold">
         {order ? `Order ${orderCode(order)}` : `Order #${log.order_id ?? '—'}`}
         {log.action === 'change_table' ? (
@@ -110,8 +127,8 @@ function LogRow({ log, order }: { log: OrderLog; order?: Order }) {
           <span className="text-[var(--ink-500)] font-normal">
             {log.table_number != null
               ? ` · Table ${log.table_number}`
-              : (order && isTakeaway(order)) || log.details?.order_type === 'takeaway'
-              ? ' · Take away'
+              : (order && isTakeaway(order)) || log.details?.order_type === 'takeaway' || log.details?.order_type === 'phone'
+              ? ` · ${order ? ORDER_TYPE_LABEL[orderTypeOf(order)] : log.details?.order_type === 'phone' ? 'Phone order' : 'Take away'}`
               : ' · Table —'}
           </span>
         )}
@@ -124,7 +141,12 @@ function LogRow({ log, order }: { log: OrderLog; order?: Order }) {
           )}
         </p>
       )}
+      {(log.action === 'discount' || log.action === 'refund') && typeof amount === 'number' && (
+        <p className="text-sm text-[var(--ink-700)] font-mono">RM {amount.toFixed(2)}</p>
+      )}
       <p className="text-sm text-[var(--ink-600)] break-words">“{log.reason}”</p>
+      </>
+      )}
     </div>
   );
 }

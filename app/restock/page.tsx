@@ -73,7 +73,7 @@ export default function RestockPage() {
   const counterItems = useMemo(
     () =>
       items.filter(
-        (i) => i.is_available !== false && stationForCategory(i.category) === 'cashier'
+        (i) => !i.archived_at && i.is_available !== false && stationForCategory(i.category) === 'cashier'
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- categories updates the routing stationForCategory reads
     [items, categories]

@@ -208,6 +208,7 @@ async function refreshSettings() {
       // reading an absent column returns undefined and we drop the line.
       phone: data.phone || '',
       tax_id: data.tax_id || '',
+      company_reg_no: data.company_reg_no || '',
       wifi_ssid: data.wifi_ssid || '',
       wifi_password: data.wifi_password || '',
       receipt_thank_you: data.receipt_thank_you || '',
@@ -441,15 +442,18 @@ async function handleReceipt(job, station) {
       addressLines,
       phone: settings.phone,
       taxId: settings.tax_id,
+      regNo: settings.company_reg_no,
     },
-    order: orderView(order),
+    order: { ...orderView(order), receiptNo: order.receipt_no ?? null },
     items: items.map(itemView),
     totals: {
       subtotal,
       serviceCharge: svc,
-      serviceChargePct: settings.service_charge_pct || undefined,
+      // The rates this bill was charged at (saved on the order since
+      // migrations/data_foundations.sql); older orders use today's settings.
+      serviceChargePct: (order.service_charge_pct ?? settings.service_charge_pct) || undefined,
       tax,
-      taxPct: settings.sst_pct || undefined,
+      taxPct: (order.sst_pct ?? settings.sst_pct) || undefined,
       discount,
       discountReason: order.discount_reason,
       rounding,

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { fetchSettings } from '@/lib/settings';
-import { computeBreakdown } from '@/lib/pricing';
+import { cashDue, computeBreakdown } from '@/lib/pricing';
 import { AdminPageHeader, FileUpload } from '@/components/ui';
 import type { ShopSettings } from '@/lib/types';
 import { ADMIN_MAIN } from '@/lib/admin-layout';
@@ -14,6 +14,7 @@ type Draft = {
   address: string;
   phone: string;
   tax_id: string;
+  company_reg_no: string;
   wifi_ssid: string;
   wifi_password: string;
   receipt_thank_you: string;
@@ -43,6 +44,7 @@ export default function AdminSettingsPage() {
         address: s.address,
         phone: s.phone ?? '',
         tax_id: s.tax_id ?? '',
+        company_reg_no: s.company_reg_no ?? '',
         wifi_ssid: s.wifi_ssid ?? '',
         wifi_password: s.wifi_password ?? '',
         receipt_thank_you: s.receipt_thank_you ?? '',
@@ -71,6 +73,7 @@ export default function AdminSettingsPage() {
       address: draft.address.trim(),
       phone: draft.phone.trim(),
       tax_id: draft.tax_id.trim(),
+      company_reg_no: draft.company_reg_no.trim(),
       wifi_ssid: draft.wifi_ssid.trim(),
       wifi_password: draft.wifi_password.trim(),
       receipt_thank_you: draft.receipt_thank_you.trim(),
@@ -98,11 +101,12 @@ export default function AdminSettingsPage() {
     );
   }
 
-  const preview = computeBreakdown(100, {
+  const preview = computeBreakdown(100.11, {
     sst_pct: Number(draft.sst_pct) || 0,
     service_charge_pct: Number(draft.service_charge_pct) || 0,
     round_to_5_sen: draft.round_to_5_sen,
   });
+  const previewCash = cashDue(preview.total, { round_to_5_sen: draft.round_to_5_sen });
 
   return (
     <main className={ADMIN_MAIN}>
@@ -152,6 +156,16 @@ export default function AdminSettingsPage() {
               className="w-full px-4 py-3 border border-[var(--ink-200)] rounded-xl focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)]"
             />
             <span className="text-xs text-[var(--ink-400)]">Leave blank to leave it off the receipt.</span>
+          </Field>
+
+          <Field label="Company registration no. (SSM, printed on receipts)">
+            <input
+              value={draft.company_reg_no}
+              onChange={(e) => setDraft({ ...draft, company_reg_no: e.target.value })}
+              placeholder="e.g. 202401012345 (1234567-X)"
+              className="w-full px-4 py-3 border border-[var(--ink-200)] rounded-xl focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)]"
+            />
+            <span className="text-xs text-[var(--ink-400)]">Needed later for e-invoicing. Leave blank to leave it off the receipt.</span>
           </Field>
 
           <Field label="Wifi name (printed on receipts)">
@@ -243,12 +257,15 @@ export default function AdminSettingsPage() {
               onChange={(e) => setDraft({ ...draft, round_to_5_sen: e.target.checked })}
               className="w-4 h-4 accent-[var(--brand-600)]"
             />
-            Round cash totals to nearest 5 sen
+            Round cash payments to the nearest 5 sen
           </label>
+          <p className="-mt-3 mb-5 text-xs text-[var(--ink-400)]">
+            Only cash is rounded. Card, DuitNow and e-wallet pay the exact amount. Every change here is saved in Order logs.
+          </p>
 
           <div className="bg-[var(--cream-100)] border border-[var(--cream-300)] rounded-2xl p-4 text-sm">
             <p className="text-[10px] uppercase tracking-widest text-[var(--ink-500)] mb-2 font-semibold">
-              Preview on RM 100 subtotal
+              Preview on RM 100.11 subtotal
             </p>
             <div className="space-y-1">
               <PR label="Subtotal" value={preview.subtotal} />
@@ -256,11 +273,17 @@ export default function AdminSettingsPage() {
                 <PR label={`Service ${draft.service_charge_pct}%`} value={preview.service_charge} />
               )}
               {preview.tax > 0 && <PR label={`SST ${draft.sst_pct}%`} value={preview.tax} />}
-              {preview.rounding !== 0 && <PR label="Rounding" value={preview.rounding} />}
               <div className="flex justify-between text-base font-bold border-t border-[var(--cream-300)] pt-1 mt-1">
-                <span className="text-[var(--ink-800)]">Total</span>
+                <span className="text-[var(--ink-800)]">Total (card / QR)</span>
                 <span className="font-mono text-[var(--brand-700)]">RM {preview.total.toFixed(2)}</span>
               </div>
+              {previewCash.rounding !== 0 && <PR label="Cash rounding" value={previewCash.rounding} />}
+              {previewCash.rounding !== 0 && (
+                <div className="flex justify-between font-bold">
+                  <span className="text-[var(--ink-800)]">Cash total</span>
+                  <span className="font-mono text-[var(--brand-700)]">RM {previewCash.due.toFixed(2)}</span>
+                </div>
+              )}
             </div>
           </div>
         </section>

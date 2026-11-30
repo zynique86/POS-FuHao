@@ -95,7 +95,8 @@ function build(data) {
     for (const l of wrap(addr, WIDTH)) out.push(centre(l, WIDTH));
   }
   if (hasText(shop.phone))  out.push(centre(`Tel: ${shop.phone}`, WIDTH));
-  if (hasText(shop.taxId))  out.push(centre(`GST/Tax ID: ${shop.taxId}`, WIDTH));
+  if (hasText(shop.regNo))  out.push(centre(`Co. Reg No: ${shop.regNo}`, WIDTH));
+  if (hasText(shop.taxId))  out.push(centre(`SST Reg No: ${shop.taxId}`, WIDTH));
   if (isReprint)            out.push(centre('*** REPRINT ***', WIDTH));
   out.push({ rule: '=' });
   out.push({ feed: 1 });
@@ -103,7 +104,9 @@ function build(data) {
   // --- Metadata strip (date/time, receipt#/order-type, server/table) ------
   const dateStr = fmtDate(now, tz);
   const timeStr = fmtTime(now, tz);
-  const rcpt    = receiptNumber(order.id, now, tz);
+  // Running receipt number from the database (orders.receipt_no, gapless,
+  // set when the bill is fully paid).  Older orders keep the old style.
+  const rcpt    = order.receiptNo != null ? String(order.receiptNo).padStart(6, '0') : receiptNumber(order.id, now, tz);
   const orderType = order.type || 'Dine-In';
   const table   = order.tableLabel || (order.table != null ? String(order.table) : '-');
   const server  = order.server || '-';
@@ -113,7 +116,7 @@ function build(data) {
   // label pushes past WIDTH on 80mm; abbreviate to "Order:" so a 4-digit
   // id still fits with margin to spare.
   out.push(twoCol(`Receipt #: ${rcpt}`, `Order: ${order.code || orderType}`, WIDTH));
-  out.push(twoCol(`Server: ${server}`, order.takeaway ? 'Take away' : `Table: ${table}`, WIDTH));
+  out.push(twoCol(`Server: ${server}`, order.takeaway ? (order.type === 'PHONE ORDER' ? 'Phone order' : 'Take away') : `Table: ${table}`, WIDTH));
   if (order.takeaway && hasText(order.customer)) out.push(`Customer: ${order.customer}`);
   out.push({ rule: '-' });
 
@@ -152,7 +155,7 @@ function build(data) {
       : 'Discount';
     out.push(totalsRow(label, -discount));
   }
-  if (rounding !== 0) out.push(totalsRow('Rounding', rounding));
+  if (rounding !== 0) out.push(totalsRow('Cash Rounding', rounding));
   // Underline above TOTAL — a short dashes rule inside the right block.
   out.push({ rule: '-' });
   out.push({ text: totalsRow('TOTAL', total), bold: true });

@@ -105,7 +105,8 @@ export default function RankingsPage() {
     const agg = new Map<string, { name: string; nameZh: string | null; category: string; qty: number; sales: number }>();
     for (const it of items) {
       const key = it.menu_item_id ? `id:${it.menu_item_id}` : `name:${it.name_snapshot}`;
-      const cat = (it.menu_item_id ? menuMap.get(it.menu_item_id)?.category : undefined) ?? it.category ?? 'Other';
+      // Category saved on the line at the time of sale wins (history stays put).
+      const cat = it.category ?? (it.menu_item_id ? menuMap.get(it.menu_item_id)?.category : undefined) ?? 'Other';
       const row = agg.get(key) ?? {
         name: it.name_snapshot,
         nameZh: it.name_zh_snapshot,
