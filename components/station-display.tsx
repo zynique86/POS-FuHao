@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { fulfillRestock, listPendingRestock } from '@/lib/restock';
-import { loadCategories } from '@/lib/categories';
+import { loadCategories, stationForOrderLine } from '@/lib/categories';
 import { stationForCategory, type OrderItem, type RestockRequest, type PrintStation } from '@/lib/types';
 import { stripAddonPrices } from '@/lib/modifiers';
 import { isTakeaway, orderCode, restockCode, takeawayNumber } from '@/lib/order-type';
@@ -98,7 +98,7 @@ export default function StationDisplay({
               // were rung up under (same rule send_order() prints by).
               const st = i.menu_item_id != null
                 ? menuStationById.get(i.menu_item_id)
-                : stationForCategory(i.category);
+                : stationForOrderLine(i as OrderItem & { category_id?: number | null });
               return (st ?? 'kitchen') === station;
             })
             .sort((a, b) => a.id - b.id),

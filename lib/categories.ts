@@ -21,6 +21,7 @@ import {
 } from './types';
 
 export type MenuCategory = {
+  id?: number;            // stable id (migrations/category_ids.sql); never changes on rename
   key: string;            // lower-cased name — the table's primary key
   name: string;           // exact text stored in menu_items.category
   name_zh: string | null;
@@ -39,13 +40,19 @@ export const DEFAULT_CATEGORIES: MenuCategory[] = MENU_CATEGORIES.map((c, i) => 
 }));
 
 let cache: MenuCategory[] | null = null;
+let stationById = new Map<number, PrintStation>();
 let inflight: Promise<MenuCategory[]> | null = null;
 const listeners = new Set<(c: MenuCategory[]) => void>();
 
 function publish(list: MenuCategory[]) {
   cache = list;
   const map: Record<string, PrintStation> = {};
-  for (const c of list) map[c.key] = c.station;
+  const byId = new Map<number, PrintStation>();
+  for (const c of list) {
+    map[c.key] = c.station;
+    if (c.id != null) byId.set(c.id, c.station);
+  }
+  stationById = byId;
   setLiveCategoryStations(map);
   listeners.forEach((fn) => fn(list));
 }
@@ -56,9 +63,10 @@ export async function loadCategories(force = false): Promise<MenuCategory[]> {
   if (cache && !force) return cache;
   if (inflight && !force) return inflight;
   inflight = (async () => {
+    // '*' so databases without the id column (before category_ids.sql) still load.
     const { data, error } = await supabase
       .from('category_station_routing')
-      .select('category, station, name, name_zh, emoji, position')
+      .select('*')
       .order('position')
       .order('name');
     inflight = null;
@@ -67,6 +75,7 @@ export async function loadCategories(force = false): Promise<MenuCategory[]> {
       return cache ?? DEFAULT_CATEGORIES;
     }
     const list: MenuCategory[] = data.map((r) => ({
+      id: r.id == null ? undefined : Number(r.id),
       key: String(r.category),
       name: (r.name as string | null) ?? String(r.category),
       name_zh: (r.name_zh as string | null) ?? null,
@@ -78,6 +87,17 @@ export async function loadCategories(force = false): Promise<MenuCategory[]> {
     return list;
   })();
   return inflight;
+}
+
+// Printer for an order line.  Lines carry the category id they were sent
+// under, which survives a category rename; the name is only a fallback for
+// lines sent before ids existed.
+export function stationForOrderLine(line: { category_id?: number | null; category?: string | null }): PrintStation {
+  if (line.category_id != null) {
+    const st = stationById.get(line.category_id);
+    if (st) return st;
+  }
+  return stationForCategory(line.category ?? '');
 }
 
 // Find the category row for an item's category text.
