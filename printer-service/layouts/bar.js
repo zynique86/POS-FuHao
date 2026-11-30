@@ -29,6 +29,8 @@ function modifierLine(raw) {
   if (!text) return null;
   if (TAKEAWAY_TAG_RE.test(text)) return `${GUTTER}*** ${text.toUpperCase()} ***`;
   if (PACKAGING_RE.test(text)) return null;
+  const size = /^size\s*:\s*(.+)$/i.exec(text);
+  if (size) return `${GUTTER}*** SIZE: ${size[1].toUpperCase()} ***`;
   return `${GUTTER}*** MOD: ${text.toUpperCase()} ***`;
 }
 

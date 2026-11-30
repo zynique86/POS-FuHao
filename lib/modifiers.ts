@@ -11,7 +11,7 @@
 // extra was for.  Kitchen and bar screens strip the "(+RM…)" part because the
 // cooks don't need money on their tickets.
 
-import type { ItemModifier } from './types';
+import type { ItemModifier, PortionSize } from './types';
 
 // Add-on price in RM for one modifier.  Missing, blank, negative or
 // non-numeric values count as free (0) so old menu rows keep working.
@@ -73,4 +73,57 @@ export function platePrice(base: number, addons: number, pax: number, discount: 
 // "Share 2 pax 2人份 (RM7.50 x 2)".  The bracket is stripped on kitchen tickets.
 export function shareOptionText(pax: number, perPax: number): string {
   return `Share ${pax} pax ${pax}人份 (RM${perPax.toFixed(2)} x ${pax})`;
+}
+
+// ---------------------------------------------------------------------------
+// PORTION SIZES
+// ---------------------------------------------------------------------------
+// Some dishes are sold by portion with fixed, non-linear prices:
+//   Fried Rice  1 person RM7.00 · 2 people RM13.00 · 3 people RM19.50
+// The waiter picks a size on the POS; its price REPLACES the base price and
+// add-ons are added once per plate.  Quantity is still the number of plates,
+// so 2 × "2 people" = two plates for two people each.
+// The size is saved first in order_items.options as "Size: 2 people 2人份",
+// which the kitchen ticket prints as "*** SIZE: 2 PEOPLE 2人份 ***".
+
+// The item's valid sizes (label + price > 0), in the admin's order.
+export function portionSizes(item: { portion_sizes?: PortionSize[] | null }): PortionSize[] {
+  const raw = Array.isArray(item.portion_sizes) ? item.portion_sizes : [];
+  return raw
+    .filter((s) => s && typeof s.label === 'string' && s.label.trim())
+    .map((s) => ({
+      label: s.label.trim(),
+      label_zh: typeof s.label_zh === 'string' ? s.label_zh.trim() : '',
+      price: Math.round(Number(s.price) * 100) / 100,
+    }))
+    .filter((s) => Number.isFinite(s.price) && s.price > 0);
+}
+
+export function sizeName(s: PortionSize): string {
+  return s.label_zh ? `${s.label} ${s.label_zh}` : s.label;
+}
+
+export const SIZE_PREFIX = 'Size: ';
+
+// Text saved in order_items.options for the chosen size.
+export function sizeOptionText(s: PortionSize): string {
+  return `${SIZE_PREFIX}${sizeName(s)}`;
+}
+
+// The size part of a saved options string ("2 people 2人份"), or null.
+export function sizeFromOptions(options: string | null | undefined): string | null {
+  if (!options) return null;
+  for (const part of String(options).split(/,|\n/)) {
+    const m = /^\s*size\s*:\s*(.+?)\s*$/i.exec(part);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+// "RM 7.00 – 19.50" style range for menu cards; null when the item has no sizes.
+export function sizePriceRange(item: { portion_sizes?: PortionSize[] | null }): { min: number; max: number } | null {
+  const sizes = portionSizes(item);
+  if (sizes.length === 0) return null;
+  const prices = sizes.map((s) => s.price);
+  return { min: Math.min(...prices), max: Math.max(...prices) };
 }

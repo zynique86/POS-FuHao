@@ -18,6 +18,8 @@ const {
 } = require('./format');
 const { takeawayBanner, TAKEAWAY_TAG_RE, PACKAGING_RE } = require('./order-type');
 
+// Portion size picked on the POS, saved as "Size: 2 people 2人份".
+const SIZE_RE = /^size\s*:\s*(.+)$/i;
 const TEMP_RE = /^(temp|doneness|cook)\s*[:\-]\s*(.+)$/i;
 const SWAP_RE = /->|=>|\bswap\b|\bsub(?:stitute)?\b|\bno\b.+\binstead\b/i;
 const ADDON_RE = /^(\+|add|extra)\s*[:\-]?\s*(.+)$/i;
@@ -46,6 +48,9 @@ function modifierLine(raw) {
   if (PACKAGING_RE.test(text)) return null;
 
   let m;
+  if ((m = SIZE_RE.exec(text))) {
+    return `${GUTTER}*** SIZE: ${m[1].toUpperCase()} ***`;
+  }
   if ((m = TEMP_RE.exec(text))) {
     return `${GUTTER}*** TEMP: ${m[2].toUpperCase()} ***`;
   }

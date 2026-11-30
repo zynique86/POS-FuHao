@@ -15,7 +15,7 @@ import {
   type MenuCategory,
 } from '@/lib/categories';
 import { ADMIN_MAIN } from '@/lib/admin-layout';
-import { addonPrice, addonTag } from '@/lib/modifiers';
+import { addonPrice, addonTag, portionSizes, sizePriceRange } from '@/lib/modifiers';
 
 // Display metadata for the printer each category routes to.  Routing itself
 // comes from the category list (Categories & printers); this is only for the
@@ -26,6 +26,16 @@ const STATION_META: Record<PrintStation, { label: string; emoji: string; bg: str
   bar:     { label: 'Bar', emoji: '🫖',   bg: 'rgb(6 95 70 / 0.15)',  fg: 'var(--jade-600)' },
 };
 
+// One portion-size row in the editor.  Price stays text while typing.
+type SizeDraft = { label: string; label_zh: string; price: string };
+
+// Starting point for "1 / 2 / 3 people" dishes; the admin fills the prices.
+const PEOPLE_PRESET: SizeDraft[] = [
+  { label: '1 person', label_zh: '1人份', price: '' },
+  { label: '2 people', label_zh: '2人份', price: '' },
+  { label: '3 people', label_zh: '3人份', price: '' },
+];
+
 type Draft = {
   id?: number;
   name_en: string;
@@ -35,6 +45,7 @@ type Draft = {
   share_discount: string; // RM off per pax for a shared plate; blank/0 = no sharing
   image_url: string;
   options_available: ItemModifier[];
+  portion_sizes: SizeDraft[]; // empty = one price, no size choice
   category: string;
   is_available: boolean;
   temporarily_disabled: boolean;
@@ -48,6 +59,7 @@ const EMPTY: Draft = {
   share_discount: '',
   image_url: '',
   options_available: [],
+  portion_sizes: [],
   category: 'Dim Sum',
   is_available: true,
   temporarily_disabled: false,
@@ -66,6 +78,8 @@ export default function AdminMenuPage() {
   const hasShareColumn = items.some((i) => 'share_discount' in i);
   // True once migrations/menu_item_order.sql has added menu_items.position.
   const hasPositionColumn = items.some((i) => 'position' in i);
+  // True once migrations/portion_sizes.sql has added menu_items.portion_sizes.
+  const hasSizesColumn = items.some((i) => 'portion_sizes' in i);
   // Reorder mode: the category being reordered and its items, top to bottom.
   const [reorder, setReorder] = useState<{ category: string; list: MenuItem[] } | null>(null);
   const [savingOrder, setSavingOrder] = useState(false);
@@ -143,6 +157,7 @@ export default function AdminMenuPage() {
       share_discount: Number(item.share_discount) > 0 ? Number(item.share_discount).toFixed(2) : '',
       image_url: item.image_url ?? '',
       options_available: Array.isArray(item.options_available) ? item.options_available : [],
+      portion_sizes: portionSizes(item).map((sz) => ({ label: sz.label, label_zh: sz.label_zh, price: sz.price.toFixed(2) })),
       category: item.category || 'Other',
       is_available: item.is_available !== false,
       temporarily_disabled: item.temporarily_disabled === true,
@@ -154,7 +169,33 @@ export default function AdminMenuPage() {
   async function save() {
     if (!draft) return;
     if (!draft.name_en.trim()) return setErr('English name is required');
-    const priceNum = Number(draft.price);
+    // Portion sizes: every row needs a name and a price above 0, names must
+    // be different, and sizes can't be mixed with hot/cold or shared plate
+    // (the size price already says what the plate costs).
+    const sizeRows = draft.portion_sizes.filter((r) => r.label.trim() || r.label_zh.trim() || r.price.trim());
+    const sizes: { label: string; label_zh: string; price: number }[] = [];
+    for (const r of sizeRows) {
+      // Commas separate options on saved orders and tickets.
+      const label = r.label.replace(/,/g, ' ').trim();
+      if (!label) return setErr('Every portion size needs an English name (e.g. 2 people)');
+      const p = parsePriceInput(r.price);
+      if (p === undefined || Number.isNaN(p) || p <= 0) {
+        return setErr(`Price for size "${label}" must be a number above 0 (e.g. 13.00)`);
+      }
+      if (sizes.some((x) => x.label.toLowerCase() === label.toLowerCase())) {
+        return setErr(`Size "${label}" is listed twice`);
+      }
+      sizes.push({ label, label_zh: r.label_zh.replace(/,/g, ' ').trim(), price: p });
+    }
+    if (sizes.length > 0 && draft.price_cold.trim()) {
+      return setErr('An item with portion sizes can\'t also have a cold price. Clear one of them.');
+    }
+    if (sizes.length > 0 && Number(draft.share_discount) > 0) {
+      return setErr('An item with portion sizes can\'t also be a shared plate. Clear the shared-plate discount.');
+    }
+    // With sizes, the item's base price follows the first size so lists and
+    // reports that show one price stay sensible.
+    const priceNum = sizes.length > 0 ? sizes[0].price : Number(draft.price);
     if (!Number.isFinite(priceNum) || priceNum < 0) return setErr('Price must be a non-negative number');
     const coldTrim = draft.price_cold.trim();
     const coldNum = coldTrim ? Number(coldTrim) : null;
@@ -187,6 +228,8 @@ export default function AdminMenuPage() {
       // Only sent once migrations/share_plate.sql has added the column, so
       // saving still works on a database that hasn't been updated yet.
       ...(hasShareColumn ? { share_discount: Math.round(shareNum * 100) / 100 } : {}),
+      // Only sent once migrations/portion_sizes.sql has added the column.
+      ...(hasSizesColumn ? { portion_sizes: sizes } : {}),
       image_url: draft.image_url.trim() || null,
       options_available: mods,
       category: draft.category.trim() || 'Other',
@@ -432,7 +475,19 @@ export default function AdminMenuPage() {
                       );
                     })()}
                     <div className="font-mono text-[var(--brand-700)] font-semibold w-24 text-right">
-                      RM {Number(item.price).toFixed(2)}
+                      {(() => {
+                        const range = sizePriceRange(item);
+                        if (!range) return `RM ${Number(item.price).toFixed(2)}`;
+                        return (
+                          <>
+                            RM {range.min.toFixed(2)}
+                            {range.max > range.min && <span className="block text-xs">to {range.max.toFixed(2)}</span>}
+                            <span className="block text-[10px] font-sans text-[var(--ink-400)] uppercase tracking-widest">
+                              {portionSizes(item).length} sizes
+                            </span>
+                          </>
+                        );
+                      })()}
                     </div>
                     <button
                       onClick={() => toggleTempOff(item)}
@@ -587,9 +642,11 @@ export default function AdminMenuPage() {
                 <input
                   type="number"
                   step="0.10"
-                  value={draft.price}
+                  value={draft.portion_sizes.length > 0 ? '' : draft.price}
                   onChange={(e) => setDraft({ ...draft, price: e.target.value })}
-                  className="w-full px-4 py-3 border border-[var(--ink-200)] rounded-xl font-mono focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)]"
+                  disabled={draft.portion_sizes.length > 0}
+                  placeholder={draft.portion_sizes.length > 0 ? 'Set by sizes' : undefined}
+                  className="w-full px-4 py-3 border border-[var(--ink-200)] rounded-xl font-mono focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)] disabled:bg-[var(--ink-100)]"
                 />
               </Field>
               <Field label="Cold price (drinks)">
@@ -603,6 +660,12 @@ export default function AdminMenuPage() {
                 />
               </Field>
             </div>
+
+            <PortionSizesEditor
+              rows={draft.portion_sizes}
+              enabled={hasSizesColumn}
+              onChange={(rows) => setDraft({ ...draft, portion_sizes: rows })}
+            />
 
             <Field label="Shared plate: discount per pax (RM)">
               <input
@@ -809,6 +872,119 @@ function parsePriceInput(raw: string): number | undefined {
   if (!t) return undefined;
   if (!/^\d+(\.\d{0,2})?$/.test(t)) return NaN;
   return Math.round(Number(t) * 100) / 100;
+}
+
+// Portion sizes editor: one row per size (English, Chinese, price).  Prices
+// are fixed per size and need not be linear (1 person 7.00, 2 people 13.00).
+function PortionSizesEditor({
+  rows,
+  enabled,
+  onChange,
+}: {
+  rows: SizeDraft[];
+  enabled: boolean;
+  onChange: (rows: SizeDraft[]) => void;
+}) {
+  const inputCls =
+    'min-w-0 w-full px-3 py-2 border border-[var(--ink-200)] rounded-lg text-sm bg-white focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)]';
+  const set = (idx: number, patch: Partial<SizeDraft>) =>
+    onChange(rows.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  const move = (idx: number, dir: -1 | 1) => {
+    const j = idx + dir;
+    if (j < 0 || j >= rows.length) return;
+    const next = [...rows];
+    [next[idx], next[j]] = [next[j], next[idx]];
+    onChange(next);
+  };
+
+  return (
+    <div className="mb-4 min-w-0">
+      <span className="block text-xs uppercase tracking-widest text-[var(--ink-500)] mb-2 font-semibold">
+        Portion sizes
+      </span>
+      {!enabled ? (
+        <p className="text-xs text-[var(--ink-400)]">Needs the portion_sizes database update before it can be used.</p>
+      ) : (
+        <>
+          {rows.length > 0 && (
+            <ul className="space-y-2 mb-2 min-w-0">
+              {rows.map((r, idx) => (
+                <li
+                  key={idx}
+                  className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_5.5rem_auto] items-center gap-2 p-2 rounded-xl bg-[var(--cream-100)] border border-[var(--ink-100)]"
+                >
+                  <input
+                    value={r.label}
+                    onChange={(e) => set(idx, { label: e.target.value })}
+                    placeholder="e.g. 2 people"
+                    aria-label="Size name (English)"
+                    className={inputCls}
+                  />
+                  <input
+                    value={r.label_zh}
+                    onChange={(e) => set(idx, { label_zh: e.target.value })}
+                    placeholder="Chinese"
+                    aria-label="Size name (Chinese)"
+                    className={inputCls}
+                  />
+                  <input
+                    value={r.price}
+                    onChange={(e) => set(idx, { price: e.target.value })}
+                    inputMode="decimal"
+                    placeholder="RM 0.00"
+                    aria-label={`Price for ${r.label || 'this size'} (RM)`}
+                    className={`${inputCls} font-mono text-right`}
+                  />
+                  <span className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => move(idx, -1)}
+                      disabled={idx === 0}
+                      className="w-7 h-7 rounded-full bg-white border border-[var(--ink-200)] text-xs disabled:opacity-30"
+                      aria-label="Move size up"
+                    >
+                      ▲
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChange(rows.filter((_, i) => i !== idx))}
+                      className="w-7 h-7 rounded-full bg-[var(--brand-50)] hover:bg-[var(--brand-100)] text-[var(--brand-700)] text-xs"
+                      aria-label="Remove size"
+                    >
+                      ✕
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => onChange([...rows, { label: '', label_zh: '', price: '' }])}
+              className="px-3 py-2 rounded-lg text-sm font-bold bg-white border border-[var(--ink-200)] hover:border-[var(--brand-400)] text-[var(--ink-800)]"
+            >
+              + Add size
+            </button>
+            {rows.length === 0 && (
+              <button
+                type="button"
+                onClick={() => onChange(PEOPLE_PRESET.map((r) => ({ ...r })))}
+                className="px-3 py-2 rounded-lg text-sm font-bold bg-white border border-[var(--ink-200)] hover:border-[var(--brand-400)] text-[var(--ink-800)]"
+              >
+                Use 1 / 2 / 3 people
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-[var(--ink-400)] mt-1.5">
+            {rows.length > 0
+              ? 'Staff must pick a size on the POS and its price is used. Quantity is still the number of plates. Add-ons are charged once per plate.'
+              : 'Optional. For dishes sold by portion, e.g. 1 person RM 7.00, 2 people RM 13.00, 3 people RM 19.50.'}
+          </p>
+        </>
+      )}
+    </div>
+  );
 }
 
 // Small inline editor to add a custom modifier (English + optional Chinese +
