@@ -40,7 +40,7 @@ export default function OrderLogsPage() {
       {loading ? (
         <p className="text-[var(--ink-500)]">Loading…</p>
       ) : logs.length === 0 ? (
-        <EmptyState emoji="📝" title="No actions yet" sub="Removals and table changes will show up here." />
+        <EmptyState emoji="📝" title="No actions yet" sub="Removals, table changes and custom items will show up here." />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-2 md:gap-3 items-start">
           {logs.map((l) => (
@@ -58,12 +58,15 @@ function LogRow({ log }: { log: OrderLog }) {
   const to = (log.details?.to_table as number | string | undefined) ?? '?';
   const itemName = log.details?.item_name as string | undefined;
   const itemQty = log.details?.qty as number | undefined;
+  const itemPrice = log.details?.price as number | undefined;
 
   const badge =
     log.action === 'remove_order'
       ? { label: '🗑 Order removed', bg: 'var(--brand-50)', fg: 'var(--brand-700)' }
       : log.action === 'remove_item'
       ? { label: '✕ Item removed', bg: 'var(--brand-50)', fg: 'var(--brand-700)' }
+      : log.action === 'custom_item'
+      ? { label: '✎ Custom item', bg: 'var(--jade-100)', fg: 'var(--jade-600)' }
       : { label: '🔀 Table change', bg: 'var(--gold-400)/15', fg: 'var(--gold-600)' };
 
   return (
@@ -93,12 +96,21 @@ function LogRow({ log }: { log: OrderLog }) {
         {log.action === 'change_table' ? (
           <span className="text-[var(--ink-500)] font-normal"> · Table {from} → {to}</span>
         ) : (
-          <span className="text-[var(--ink-500)] font-normal"> · Table {log.table_number ?? '—'}</span>
+          <span className="text-[var(--ink-500)] font-normal">
+            {log.table_number != null
+              ? ` · Table ${log.table_number}`
+              : log.details?.order_type === 'takeaway'
+              ? ` · Take away${log.details?.takeaway_no != null ? ` #${String(log.details.takeaway_no)}` : ''}`
+              : ' · Table —'}
+          </span>
         )}
       </p>
-      {log.action === 'remove_item' && itemName && (
+      {(log.action === 'remove_item' || log.action === 'custom_item') && itemName && (
         <p className="text-sm text-[var(--ink-700)]">
           {itemQty ? `${itemQty}× ` : ''}{itemName}
+          {log.action === 'custom_item' && typeof itemPrice === 'number' && (
+            <span className="font-mono text-[var(--ink-500)]"> · RM {itemPrice.toFixed(2)} each</span>
+          )}
         </p>
       )}
       <p className="text-sm text-[var(--ink-600)] break-words">“{log.reason}”</p>

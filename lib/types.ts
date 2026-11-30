@@ -7,6 +7,9 @@
 export type ItemModifier = {
   label: string;     // English
   label_zh: string;  // Chinese (may be empty)
+  // Add-on price in RM added to the item's price when this modifier is
+  // picked (e.g. "Add prawn" +1.00).  Missing or 0 = free modifier.
+  price?: number;
 };
 
 export type MenuItem = {
@@ -21,6 +24,14 @@ export type MenuItem = {
   is_available: boolean;             // owner-controlled: is this on the menu at all
   temporarily_disabled: boolean;     // sold-out / paused for today only
   station: PrintStation;
+  // Shared plate ("cook as pax"): RM taken off the price for EACH person when
+  // one plate is cooked for several people to share.  0 / missing = the item
+  // can't be ordered as a shared plate.  Column added by
+  // migrations/share_plate.sql; older databases simply don't return it.
+  share_discount?: number;
+  // Order on the POS inside its category (low first).  Set in Admin > Menu >
+  // Reorder.  Column added by migrations/menu_item_order.sql.
+  position?: number;
 };
 
 // Where a print job lands. Kitchen and bar are prep stations;
@@ -102,19 +113,35 @@ export type OrderItem = {
   name_zh_snapshot: string | null;
   qty: number;
   price_at_time: number;
-  options: string | null;   // comma-separated modifier chips
+  options: string | null;   // comma-separated modifier chips; priced ones end in "(+RM1.00)"
+  // price_at_time is the UNIT price including any modifier add-ons.
   note: string | null;      // free-text kitchen note
   kitchen_status: string;
   voided_at: string | null;
   void_reason: string | null;
   voided_by: string | null;
+  // Menu category the line was ordered under (snapshot) and whether it is a
+  // custom / open-price line typed in on the POS (menu_item_id is null).
+  // Columns added by migrations/custom_item.sql; older rows/DBs omit them.
+  category?: string | null;
+  is_custom?: boolean;
 };
 
 export type OrderStatus = 'open' | 'closed' | 'paid' | 'void' | 'refunded';
 
+// 'dine_in' = eaten at a table (table_number set).
+// 'takeaway' = customer with no table: table_number is null and the order
+// is called by its daily take away number (takeaway_no) or customer name.
+export type OrderType = 'dine_in' | 'takeaway';
+
 export type Order = {
   id: number;
-  table_number: number;
+  table_number: number | null;   // null for take away orders
+  // Columns added by migrations/takeaway.sql; older rows/DBs omit them.
+  order_type?: OrderType;
+  takeaway_no?: number | null;   // 1, 2, 3 … restarts every business day
+  customer_name?: string | null;
+  customer_phone?: string | null;
   status: OrderStatus;
   subtotal: number;
   service_charge: number;
@@ -154,6 +181,9 @@ export type ShopSettings = {
   wifi_password?: string | null;
   receipt_thank_you?: string | null;
   receipt_come_again?: string | null;
+  // RM added to each drink packed to take away (cup / bag).  0 = no charge.
+  // Column added by migrations/takeaway.sql.
+  takeaway_drink_fee?: number;
   // Optional DuitNow merchant details — unset until the shop supplies them
   // in Admin > Settings. When any of these is missing the cashier screen
   // shows a decorative placeholder instead of generating an invalid QR.
@@ -203,7 +233,7 @@ export type RestockRequest = {
 // Accountability trail for order-level actions any staff member can take:
 // removing a whole order, or moving it to a different table.  Each row
 // records who did it and why.
-export type OrderLogAction = 'remove_order' | 'change_table' | 'remove_item';
+export type OrderLogAction = 'remove_order' | 'change_table' | 'remove_item' | 'custom_item';
 
 export type OrderLog = {
   id: number;

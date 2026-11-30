@@ -105,7 +105,7 @@ export default function RankingsPage() {
     const agg = new Map<string, { name: string; nameZh: string | null; category: string; qty: number; sales: number }>();
     for (const it of items) {
       const key = it.menu_item_id ? `id:${it.menu_item_id}` : `name:${it.name_snapshot}`;
-      const cat = it.menu_item_id ? menuMap.get(it.menu_item_id)?.category ?? 'Other' : 'Other';
+      const cat = (it.menu_item_id ? menuMap.get(it.menu_item_id)?.category : undefined) ?? it.category ?? 'Other';
       const row = agg.get(key) ?? {
         name: it.name_snapshot,
         nameZh: it.name_zh_snapshot,

@@ -13,9 +13,10 @@
 // emit the plain-text form so the fallback and the tests stay byte-exact.
 
 const {
-  WIDTH, DEFAULT_TZ, twoCol, wrap,
+  WIDTH, DEFAULT_TZ, twoCol, wrap, centre,
   fmtTime, ticketNumber,
 } = require('./format');
+const { takeawayBanner, TAKEAWAY_TAG_RE, PACKAGING_RE } = require('./order-type');
 
 const TEMP_RE = /^(temp|doneness|cook)\s*[:\-]\s*(.+)$/i;
 const SWAP_RE = /->|=>|\bswap\b|\bsub(?:stitute)?\b|\bno\b.+\binstead\b/i;
@@ -29,9 +30,20 @@ const ADDON_RE = /^(\+|add|extra)\s*[:\-]?\s*(.+)$/i;
 // line up vertically.
 const GUTTER = '    ';
 
+// Priced modifiers are saved as "Add prawn 虾 (+RM1.00)".  Kitchen and bar
+// tickets never show money, so drop the "(+RM…)" tag (and a shared
+// plate's "(RM7.50 x 2)") before printing.
+function stripAddonPrice(text) {
+  return String(text ?? '').replace(/\s*\(\+?\s*RM\s*\d[^)]*\)/gi, '').trim();
+}
+
 function modifierLine(raw) {
-  const text = String(raw ?? '').trim();
+  const text = stripAddonPrice(raw);
   if (!text) return null;
+  // Packed item on a dine-in table — make it impossible to miss.
+  if (TAKEAWAY_TAG_RE.test(text)) return `${GUTTER}*** ${text.toUpperCase()} ***`;
+  // Drink packaging fee: money only, nothing for the kitchen to do.
+  if (PACKAGING_RE.test(text)) return null;
 
   let m;
   if ((m = TEMP_RE.exec(text))) {
@@ -91,6 +103,7 @@ function build(data) {
 
   out.push(twoCol(`TABLE: ${table}`, `ORDER: ${orderType}`, WIDTH));
   out.push(twoCol(`TIME: ${timeStr}`, `SERVER: ${server}`, WIDTH));
+  for (const l of takeawayBanner(order, centre, WIDTH)) out.push(l);
   out.push({ rule: '=' });
   out.push({ feed: 1 });
 
@@ -107,6 +120,10 @@ function build(data) {
     out.push({ text: wrapped[0], bold: true });
     for (const l of wrapped.slice(1)) out.push({ text: '    ' + l, bold: true });
 
+    // Packed line without the option tag (e.g. saved by another client).
+    if (it.takeaway && !order.takeaway && !/take\s*away/i.test(String(it.options || ''))) {
+      out.push({ text: `${GUTTER}*** TAKE AWAY 打包 ***`, bold: true });
+    }
     for (const l of modifiersOf(it)) out.push({ text: l, bold: true });
     // Blank line between items for scanability — mirrors the mockup.
     if (idx < items.length - 1) out.push({ feed: 1 });
@@ -124,4 +141,4 @@ function build(data) {
   return out;
 }
 
-module.exports = { build, modifierLine };
+module.exports = { build, modifierLine, stripAddonPrice };
