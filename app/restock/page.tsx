@@ -16,6 +16,7 @@ import {
 } from '@/lib/restock';
 import { stationForCategory, type MenuItem, type RestockRequest } from '@/lib/types';
 import { useMenuCategories } from '@/lib/categories';
+import { ADMIN_MAIN } from '@/lib/admin-layout';
 
 export default function RestockPage() {
   const [items, setItems] = useState<MenuItem[]>([]);
@@ -91,7 +92,7 @@ export default function RestockPage() {
   }
 
   return (
-    <main className="min-h-[calc(100vh-56px)] max-w-[1600px] mx-auto px-4 md:px-6 py-5 md:py-6">
+    <main className={ADMIN_MAIN}>
       <header className="mb-5 md:mb-6">
         <p className="text-xs uppercase tracking-[0.2em] text-[var(--ink-500)]">
           Front counter

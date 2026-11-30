@@ -33,6 +33,7 @@ import {
   applyRowEventBuckets,
   type RealtimePayload,
 } from '@/lib/realtime-reducers';
+import { ADMIN_MAIN } from '@/lib/admin-layout';
 
 type Order = BaseOrder & { items: OrderItem[]; payments: Payment[] };
 
@@ -243,7 +244,7 @@ export default function CashierPage() {
         null;
 
   return (
-    <main className="min-h-[calc(100vh-56px)] max-w-[1600px] mx-auto px-4 md:px-6 py-6">
+    <main className={ADMIN_MAIN}>
       <header className="flex flex-wrap items-end justify-between gap-3 mb-6">
         <div>
           <p className="text-xs uppercase tracking-[0.2em] text-[var(--ink-500)]">
