@@ -152,6 +152,9 @@ export type Order = {
   // Columns added by migrations/takeaway.sql; older rows/DBs omit them.
   order_type?: OrderType;
   takeaway_no?: number | null;   // 1, 2, 3 … restarts every business day
+  // Daily number per order type (migrations/order_numbers.sql), shown as
+  // D-012 / T-005 via orderCode() in lib/order-type.ts.
+  order_no?: number | null;
   customer_name?: string | null;
   customer_phone?: string | null;
   status: OrderStatus;
@@ -231,6 +234,8 @@ export type Payment = {
 
 export type RestockRequest = {
   id: number;
+  // Daily restock number (migrations/order_numbers.sql), shown as R-003.
+  restock_no?: number | null;
   menu_item_id: number;
   item_name_snapshot: string;
   item_name_zh_snapshot: string | null;

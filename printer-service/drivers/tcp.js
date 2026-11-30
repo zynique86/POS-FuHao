@@ -156,13 +156,14 @@ function create(config) {
   // ---------- CUSTOMER COPY (no prices) -------------------------------------
   async function printOrderSummary(summary) {
     const { shopName, shopNameZh, tableNumber, orderId, when, takenByName, items } = summary;
+    const code = summary.orderCode || `#${orderId}`;
     const tableLabel = summary.tableLabel || `Table ${tableNumber}`;
     const lines = [
       centerText(shopName, width),
       ...(hasRealName(shopNameZh) ? [centerText(shopNameZh, width)] : []),
       centerText('CUSTOMER COPY / 顧客聯', width),
       '-'.repeat(width),
-      padRow(tableLabel, `Order #${orderId}`, width),
+      padRow(tableLabel, `Order ${code}`, width),
       when,
       '-'.repeat(width),
     ];
@@ -191,7 +192,7 @@ function create(config) {
     printer.drawLine();
 
     printer.alignLeft();
-    printer.leftRight(tableLabel, `Order #${orderId}`);
+    printer.leftRight(tableLabel, `Order ${code}`);
     printer.println(when);
     if (hasRealName(takenByName)) printer.println(`Served by: ${takenByName}`);
     printer.drawLine();
@@ -218,12 +219,13 @@ function create(config) {
   // ---------- VOID ---------------------------------------------------------
   async function printVoid(ticket) {
     const { time, orderId, qty, name, nameZh, reason } = ticket;
+    const code = ticket.orderCode || `#${orderId}`;
     const lines = [
       '###################################',
       '            *** VOID ***',
       '###################################',
       time,
-      `Order #${orderId}`,
+      `Order ${code}`,
       `${qty}x  ${name}`,
       ...(hasRealName(nameZh) ? [`     ${nameZh}`] : []),
       `Reason: ${reason}`,
@@ -240,7 +242,7 @@ function create(config) {
     printer.setTextNormal();
     printer.bold(false);
     printer.println(time);
-    printer.println(`Order #${orderId}`);
+    printer.println(`Order ${code}`);
     printer.drawLine();
     say(printer, `${qty}x  ${name}`);
     if (hasRealName(nameZh)) say(printer, `     ${nameZh}`);
@@ -252,12 +254,13 @@ function create(config) {
   // ---------- REFUND -------------------------------------------------------
   async function printRefund(ticket) {
     const { when, orderId, amount, method, reason, by } = ticket;
+    const code = ticket.orderCode || `#${orderId}`;
     const lines = [
       '###################################',
       '           *** REFUND ***',
       '###################################',
       when,
-      `Order #${orderId}`,
+      `Order ${code}`,
       `Amount refunded:   RM ${Number(amount).toFixed(2)}`,
       `Original method:   ${method || 'cash'}`,
       `Reason: ${reason}`,
@@ -275,7 +278,7 @@ function create(config) {
     printer.setTextNormal();
     printer.bold(false);
     printer.println(when);
-    printer.println(`Order #${orderId}`);
+    printer.println(`Order ${code}`);
     printer.drawLine();
     printer.alignLeft();
     printer.tableCustom([

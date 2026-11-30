@@ -7,15 +7,26 @@ import { useEffect, useState } from 'react';
 import { AdminPageHeader, EmptyState } from '@/components/ui';
 import { listOrderLogs } from '@/lib/order-actions';
 import { supabase } from '@/lib/supabase';
-import type { OrderLog } from '@/lib/types';
+import type { Order, OrderLog } from '@/lib/types';
+import { isTakeaway, orderCode } from '@/lib/order-type';
 import { ADMIN_MAIN } from '@/lib/admin-layout';
 
 export default function OrderLogsPage() {
   const [logs, setLogs] = useState<OrderLog[]>([]);
+  // The logged orders, so each row can show its number (D-012 / T-005).
+  const [orders, setOrders] = useState<Map<number, Order>>(new Map());
   const [loading, setLoading] = useState(true);
 
   async function load() {
-    setLogs(await listOrderLogs(300));
+    const list = await listOrderLogs(300);
+    const ids = [...new Set(list.map((l) => l.order_id).filter((id): id is number => id != null))];
+    const map = new Map<number, Order>();
+    if (ids.length > 0) {
+      const { data } = await supabase.from('orders').select('*').in('id', ids);
+      for (const o of (data ?? []) as Order[]) map.set(o.id, o);
+    }
+    setOrders(map);
+    setLogs(list);
     setLoading(false);
   }
 
@@ -44,7 +55,7 @@ export default function OrderLogsPage() {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-2 md:gap-3 items-start">
           {logs.map((l) => (
-            <LogRow key={l.id} log={l} />
+            <LogRow key={l.id} log={l} order={l.order_id != null ? orders.get(l.order_id) : undefined} />
           ))}
         </div>
       )}
@@ -52,7 +63,7 @@ export default function OrderLogsPage() {
   );
 }
 
-function LogRow({ log }: { log: OrderLog }) {
+function LogRow({ log, order }: { log: OrderLog; order?: Order }) {
   const when = new Date(log.created_at).toLocaleString('en-MY');
   const from = (log.details?.from_table as number | string | undefined) ?? '?';
   const to = (log.details?.to_table as number | string | undefined) ?? '?';
@@ -92,15 +103,15 @@ function LogRow({ log }: { log: OrderLog }) {
 
       {/* Body */}
       <p className="text-sm text-[var(--ink-900)] font-semibold">
-        Order #{log.order_id ?? '—'}
+        {order ? `Order ${orderCode(order)}` : `Order #${log.order_id ?? '—'}`}
         {log.action === 'change_table' ? (
           <span className="text-[var(--ink-500)] font-normal"> · Table {from} → {to}</span>
         ) : (
           <span className="text-[var(--ink-500)] font-normal">
             {log.table_number != null
               ? ` · Table ${log.table_number}`
-              : log.details?.order_type === 'takeaway'
-              ? ` · Take away${log.details?.takeaway_no != null ? ` #${String(log.details.takeaway_no)}` : ''}`
+              : (order && isTakeaway(order)) || log.details?.order_type === 'takeaway'
+              ? ' · Take away'
               : ' · Table —'}
           </span>
         )}

@@ -16,6 +16,7 @@ import {
 } from '@/lib/restock';
 import { stationForCategory, type MenuItem, type RestockRequest } from '@/lib/types';
 import { useMenuCategories } from '@/lib/categories';
+import { restockCode } from '@/lib/order-type';
 import { ADMIN_MAIN } from '@/lib/admin-layout';
 
 export default function RestockPage() {
@@ -140,6 +141,7 @@ export default function RestockPage() {
                 >
                   <div className="flex-1 min-w-0">
                     <p className="font-bold text-[var(--ink-900)] leading-tight truncate">
+                      <span className="font-mono text-[var(--ink-500)] mr-1.5">{restockCode(r)}</span>
                       {r.item_name_snapshot}
                     </p>
                     {r.item_name_zh_snapshot && (

@@ -105,15 +105,15 @@ function build(data) {
   const timeStr = fmtTime(now, tz);
   const rcpt    = receiptNumber(order.id, now, tz);
   const orderType = order.type || 'Dine-In';
-  const table   = order.tableLabel || (order.table != null ? `T-${order.table}` : '-');
+  const table   = order.tableLabel || (order.table != null ? String(order.table) : '-');
   const server  = order.server || '-';
 
   out.push(twoCol(`Date: ${dateStr}`, `Time: ${timeStr}`, WIDTH));
   // "Order Type:" is the mockup wording, but 24-char receipt# + the full
   // label pushes past WIDTH on 80mm; abbreviate to "Order:" so a 4-digit
   // id still fits with margin to spare.
-  out.push(twoCol(`Receipt #: ${rcpt}`, `Order: ${orderType}`, WIDTH));
-  out.push(twoCol(`Server: ${server}`, order.takeaway ? `Take away: #${order.takeawayNo}` : `Table: ${table}`, WIDTH));
+  out.push(twoCol(`Receipt #: ${rcpt}`, `Order: ${order.code || orderType}`, WIDTH));
+  out.push(twoCol(`Server: ${server}`, order.takeaway ? 'Take away' : `Table: ${table}`, WIDTH));
   if (order.takeaway && hasText(order.customer)) out.push(`Customer: ${order.customer}`);
   out.push({ rule: '-' });
 

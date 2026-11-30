@@ -10,7 +10,7 @@ import { fulfillRestock, listPendingRestock } from '@/lib/restock';
 import { loadCategories } from '@/lib/categories';
 import { stationForCategory, type OrderItem, type RestockRequest, type PrintStation } from '@/lib/types';
 import { stripAddonPrices } from '@/lib/modifiers';
-import { isTakeaway, takeawayNumber } from '@/lib/order-type';
+import { isTakeaway, orderCode, restockCode, takeawayNumber } from '@/lib/order-type';
 
 type OrderRow = {
   id: number;
@@ -21,6 +21,7 @@ type OrderRow = {
   // Take away columns (migrations/takeaway.sql) — missing on older DBs.
   order_type?: 'dine_in' | 'takeaway';
   takeaway_no?: number | null;
+  order_no?: number | null;   // migrations/order_numbers.sql
   customer_name?: string | null;
 };
 type OrderWithItems = OrderRow & { items: OrderItem[] };
@@ -259,6 +260,7 @@ export default function StationDisplay({
                     >
                       <div className="flex-1 min-w-0">
                         <p className="text-xl font-bold text-white leading-tight">
+                          <span className="font-mono text-white/60 text-base mr-2">{restockCode(r)}</span>
                           {r.item_name_snapshot}
                         </p>
                         {r.item_name_zh_snapshot && (
@@ -359,7 +361,9 @@ export default function StationDisplay({
                     )}
                   </div>
                   <div className="text-right">
-                    <p className="text-[10px] font-mono text-white/60">#{order.id}</p>
+                    {!isTakeaway(order) && (
+                      <p className="text-sm font-mono font-bold text-white/90">{orderCode(order)}</p>
+                    )}
                     <p className={`text-xs font-bold ${isOld ? 'text-[var(--brand-200)]' : 'text-white/70'}`}>
                       {age === 0 ? 'just now' : age === 1 ? '1 min' : `${age} min`}
                     </p>

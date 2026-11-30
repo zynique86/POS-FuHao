@@ -22,14 +22,17 @@ import {
   platePrice, shareDiscount, shareOptionText, ADDONS_PER_PAX,
   portionSizes, sizeName, sizeOptionText, sizePriceRange,
 } from '@/lib/modifiers';
-import { pricingSettingsFor, takeawayFeeFor, TAKEAWAY_TAG } from '@/lib/order-type';
+import { orderCode, pricingSettingsFor, takeawayFeeFor, TAKEAWAY_TAG } from '@/lib/order-type';
 
 // Dine-in = a table.  Take away = a customer with no table; the order is
-// called by its daily number (#1, #2, …) and optional name.
+// called by its daily number (T-001, T-002, …) and optional name.  Dine-in
+// orders get a daily D-001, D-002, … too (migrations/order_numbers.sql).
 type Mode = 'dine_in' | 'takeaway';
 type OpenTakeaway = {
   id: number;
+  order_type: 'takeaway';
   takeaway_no: number | null;
+  order_no?: number | null;
   customer_name: string | null;
   total: number;
 };
@@ -64,7 +67,9 @@ type ExistingLine = {
 type ExistingOrder = {
   id: number;
   discount: number;
+  order_type: Mode;
   takeaway_no: number | null;
+  order_no: number | null;
   customer_name: string | null;
   lines: ExistingLine[];
 };
@@ -132,7 +137,7 @@ export default function POSTerminal({
     async function loadTakeaways() {
       const { data, error } = await supabase
         .from('orders')
-        .select('id, takeaway_no, customer_name, total')
+        .select('*')
         .eq('order_type', 'takeaway')
         .is('paid_at', null)
         .in('status', ['open', 'closed'])
@@ -145,7 +150,14 @@ export default function POSTerminal({
         return;
       }
       setTakeawayReady(true);
-      const list = (data ?? []).map((o) => ({ ...o, total: Number(o.total) || 0 })) as OpenTakeaway[];
+      const list = (data ?? []).map((o) => ({
+        id: o.id,
+        order_type: 'takeaway' as const,
+        takeaway_no: o.takeaway_no ?? null,
+        order_no: o.order_no ?? null,
+        customer_name: o.customer_name ?? null,
+        total: Number(o.total) || 0,
+      })) as OpenTakeaway[];
       setOpenTakeaways(list);
       // The chosen order was paid / removed meanwhile → back to "New".
       setTakeawayOrderId((cur) => (cur != null && !list.some((o) => o.id === cur) ? null : cur));
@@ -166,7 +178,9 @@ export default function POSTerminal({
   useEffect(() => {
     let mounted = true;
     async function loadExisting() {
-      let order: { id: number; discount: number; takeaway_no?: number | null; customer_name?: string | null } | undefined;
+      let order:
+        | { id: number; discount: number; takeaway_no?: number | null; order_no?: number | null; customer_name?: string | null }
+        | undefined;
       if (mode === 'dine_in') {
         // Take away orders have no table_number, so they never match here.
         const { data: orders } = await supabase
@@ -202,7 +216,9 @@ export default function POSTerminal({
       setExisting({
         id: order.id,
         discount: Number(order.discount) || 0,
+        order_type: mode,
         takeaway_no: order.takeaway_no ?? null,
+        order_no: order.order_no ?? null,
         customer_name: order.customer_name ?? null,
         lines: (rows ?? []).map((r) => ({
           id: r.id,
@@ -447,13 +463,27 @@ export default function POSTerminal({
       const orderId = result.order_id;
       const wasExisting = result.existing;
 
+      // The daily number (D-012 / T-005) is set by the database when the
+      // order is created; read it back for the confirmation message.
+      const { data: numbered } = await supabase
+        .from('orders')
+        .select('*')
+        .eq('id', orderId)
+        .maybeSingle();
+      const code = orderCode({
+        id: orderId,
+        order_type: mode,
+        table_number: mode === 'dine_in' ? tableNo : null,
+        order_no: numbered?.order_no ?? null,
+        takeaway_no: numbered?.takeaway_no ?? result.takeaway_no ?? null,
+      });
+
       setCart([]);
       if (mode === 'takeaway') {
-        const no = result.takeaway_no ?? orderId;
         setFlash(
           wasExisting
-            ? `✓ Added to Take away #${no}`
-            : `✓ Take away #${no} sent to kitchen. Give the customer number ${no}.`
+            ? `✓ Added to Take away ${code}`
+            : `✓ Take away ${code} sent to kitchen. Give the customer number ${code}.`
         );
         // Ready for the next customer.
         setTakeawayOrderId(null);
@@ -461,7 +491,7 @@ export default function POSTerminal({
         setCustomerPhone('');
         setTimeout(() => setFlash(null), 6000);
       } else {
-        setFlash(wasExisting ? `✓ Added to Table ${tableNo}` : `✓ Order #${orderId} sent to kitchen`);
+        setFlash(wasExisting ? `✓ Added to ${code} · Table ${tableNo}` : `✓ ${code} · Table ${tableNo} sent to kitchen`);
         setTimeout(() => setFlash(null), 2600);
       }
     } finally {
@@ -802,7 +832,7 @@ function TakeawayBar({
                   : 'bg-[var(--cream-100)] text-[var(--ink-700)] border border-[var(--ink-200)] hover:border-[var(--brand-400)]'
               }`}
             >
-              <span>🥡 #{o.takeaway_no ?? o.id}</span>
+              <span className="font-mono">🥡 {orderCode(o)}</span>
               {o.customer_name && <span className="font-normal">{o.customer_name}</span>}
               <span className={`font-mono text-[11px] ${active ? 'text-white/70' : 'text-[var(--ink-400)]'}`}>
                 RM {o.total.toFixed(2)}
@@ -1030,7 +1060,7 @@ function CartPanel({
                 {tableNo}
                 {existing && (
                   <span className="ml-2 text-xs font-normal text-white/70 font-mono">
-                    #{existing.id}
+                    {orderCode({ ...existing, table_number: tableNo })}
                   </span>
                 )}
               </p>
@@ -1041,7 +1071,7 @@ function CartPanel({
                 🥡 Take away
               </p>
               <p className="text-2xl font-bold truncate">
-                {existing ? `#${existing.takeaway_no ?? existing.id}` : 'New'}
+                {existing ? orderCode({ ...existing, table_number: null }) : 'New'}
                 {existing?.customer_name && (
                   <span className="ml-2 text-sm font-normal text-white/80">
                     {existing.customer_name}

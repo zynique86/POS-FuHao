@@ -1,8 +1,14 @@
 // Dine-in vs take away helpers shared by the POS, cashier, kitchen screens
 // and reports, so every screen names an order the same way.
 //
-//   Dine-in   → "Table 5"
-//   Take away → "Take away #3" (daily number) plus the customer's name
+//   Dine-in   → "D-012 · Table 5"
+//   Take away → "Take away T-005 · Ali"
+//
+// Order numbers (migrations/order_numbers.sql): a letter for the order type
+// and a number that restarts every business day, counted per type.
+//   D = dine-in, T = take away, P = phone order (reserved), R = restock.
+// Padded to 3 digits; grows past 999 (D-1000).  Orders saved before the
+// migration have no order_no and fall back to "#<id>".
 //
 // Orders saved before migrations/takeaway.sql have no order_type column and
 // are always dine-in.
@@ -10,7 +16,22 @@
 import { stationForCategory, type Order, type OrderType, type ShopSettings } from './types';
 
 type OrderLike = Pick<Order, 'id' | 'table_number'> &
-  Partial<Pick<Order, 'order_type' | 'takeaway_no' | 'customer_name' | 'customer_phone'>>;
+  Partial<Pick<Order, 'order_type' | 'order_no' | 'takeaway_no' | 'customer_name' | 'customer_phone'>>;
+
+type NumberedOrder = Pick<Order, 'id'> &
+  Partial<Pick<Order, 'order_type' | 'table_number' | 'order_no' | 'takeaway_no'>>;
+
+export const ORDER_PREFIX: Record<OrderType | 'phone', string> = {
+  dine_in: 'D',
+  takeaway: 'T',
+  phone: 'P',
+};
+export const RESTOCK_PREFIX = 'R';
+
+// "D-012", "T-1000".
+export function formatNumberCode(prefix: string, no: number): string {
+  return `${prefix}-${String(no).padStart(3, '0')}`;
+}
 
 export function orderTypeOf(o: Partial<Pick<Order, 'order_type' | 'table_number'>>): OrderType {
   if (o.order_type === 'takeaway') return 'takeaway';
@@ -23,23 +44,36 @@ export function isTakeaway(o: Partial<Pick<Order, 'order_type' | 'table_number'>
   return orderTypeOf(o) === 'takeaway';
 }
 
-// "#3" — the number staff call out.  Falls back to the order id.
-export function takeawayNumber(o: Pick<Order, 'id'> & Partial<Pick<Order, 'takeaway_no'>>): string {
-  return o.takeaway_no != null ? `#${o.takeaway_no}` : `#${o.id}`;
+// The number staff call out: "D-012" / "T-005".  Falls back to "#<id>"
+// for orders saved before order numbers existed.
+export function orderCode(o: NumberedOrder): string {
+  const type = orderTypeOf(o);
+  const no = o.order_no ?? (type === 'takeaway' ? o.takeaway_no : null);
+  return no != null ? formatNumberCode(ORDER_PREFIX[type], no) : `#${o.id}`;
 }
 
-// Full label: "Table 5" / "Take away #3 · Ali".
+// Kept for existing callers: a take away order's number, e.g. "T-005".
+export const takeawayNumber = orderCode;
+
+// "R-003" for a restock request; "#<id>" before the migration.
+export function restockCode(r: { id: number; restock_no?: number | null }): string {
+  return r.restock_no != null ? formatNumberCode(RESTOCK_PREFIX, r.restock_no) : `#${r.id}`;
+}
+
+// Full label: "D-012 · Table 5" / "Take away T-005 · Ali".
+// Orders saved before order numbers: "#412 · Table 5".
 export function orderLabel(o: OrderLike): string {
   if (isTakeaway(o)) {
     const name = (o.customer_name || '').trim();
-    return `Take away ${takeawayNumber(o)}${name ? ` · ${name}` : ''}`;
+    return `Take away ${orderCode(o)}${name ? ` · ${name}` : ''}`;
   }
-  return `Table ${o.table_number ?? '—'}`;
+  return `${orderCode(o)} · Table ${o.table_number ?? '—'}`;
 }
 
-// Short label for chips: "T5" / "TA #3".
+// Short label for chips: "D-012" / "T-005" (orders saved before order
+// numbers: "#412").
 export function orderShortLabel(o: OrderLike): string {
-  return isTakeaway(o) ? `TA ${takeawayNumber(o)}` : `T${o.table_number ?? '—'}`;
+  return orderCode(o);
 }
 
 // Service charge is for dine-in table service only.  Take away orders are
