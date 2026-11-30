@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { AdminPageHeader } from '@/components/ui';
-import { fetchShiftForDate, type Shift } from '@/lib/shifts';
+import { fetchShiftsForDate, fetchShiftSummary, type Shift, type ShiftSummary } from '@/lib/shifts';
+import { DrawerBreakdown, CorrectFloatModal, timeOf } from '@/components/shift-drawer';
+import { getCurrentUser } from '@/lib/roles';
 import { businessDateStartISO, businessTodayISO, nextDateISO } from '@/lib/datetime';
 import { ADMIN_MAIN } from '@/lib/admin-layout';
 import { orderTypeOf } from '@/lib/order-type';
@@ -33,7 +35,14 @@ export default function ZReportPage() {
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [items, setItems] = useState<ItemRow[]>([]);
   const [payments, setPayments] = useState<PaymentRow[]>([]);
-  const [shift, setShift] = useState<Shift | null>(null);
+  const [shifts, setShifts] = useState<{ shift: Shift; summary: ShiftSummary | null }[]>([]);
+  const [admin, setAdmin] = useState(false);
+  const [correcting, setCorrecting] = useState<Shift | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+
+  useEffect(() => {
+    getCurrentUser().then((u) => setAdmin(u.role === 'admin'));
+  }, []);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -57,8 +66,13 @@ export default function ZReportPage() {
           .select('order_id, name_snapshot, qty, price_at_time, voided_at')
           .gte('created_at', dayStartISO)
           .lt('created_at', dayEndISO),
-        fetchShiftForDate(date),
+        fetchShiftsForDate(date).catch(() => [] as Shift[]),
       ]);
+      // Each shift's drawer, worked out by the database the same way the
+      // Cashier close screen does.
+      const summaries = await Promise.all(
+        shiftRes.map((sh) => fetchShiftSummary(sh.id).catch(() => null)),
+      );
       const liveOrders = ((ordersRes.data ?? []) as OrderRow[]).filter(
         (o) => o.status !== 'void' && o.status !== 'refunded'
       );
@@ -75,11 +89,11 @@ export default function ZReportPage() {
       setOrders(liveOrders);
       setPayments((paysRes.data ?? []) as PaymentRow[]);
       setItems((itemsRes.data ?? []) as ItemRow[]);
-      setShift(shiftRes);
+      setShifts(shiftRes.map((sh, i) => ({ shift: sh, summary: summaries[i] })));
       setLoading(false);
     }
     load();
-  }, [date]);
+  }, [date, reloadTick]);
 
   const stats = useMemo(() => {
     const revenue = orders.reduce((s, o) => s + Number(o.total), 0);
@@ -239,7 +253,11 @@ export default function ZReportPage() {
                 </p>
               )}
 
-              <ReconciliationBlock shift={shift} cashSales={stats.methodMap.get('cash') ?? 0} />
+              <ReconciliationBlock
+                shifts={shifts}
+                cashSales={stats.methodMap.get('cash') ?? 0}
+                onCorrectFloat={admin ? setCorrecting : undefined}
+              />
             </section>
 
             <section className="bg-white rounded-3xl p-6 border border-[var(--ink-200)]" style={{ boxShadow: 'var(--shadow-sm)' }}>
@@ -286,6 +304,17 @@ export default function ZReportPage() {
             </section>
           </div>
 
+          {correcting && (
+            <CorrectFloatModal
+              shift={correcting}
+              onCancel={() => setCorrecting(null)}
+              onDone={() => {
+                setCorrecting(null);
+                setReloadTick((t) => t + 1);
+              }}
+            />
+          )}
+
           <p className="mt-8 text-xs text-[var(--ink-400)] text-center">
             Report generated {new Date().toLocaleString('en-MY')}
           </p>
@@ -295,8 +324,16 @@ export default function ZReportPage() {
   );
 }
 
-function ReconciliationBlock({ shift, cashSales }: { shift: Shift | null; cashSales: number }) {
-  if (!shift) {
+function ReconciliationBlock({
+  shifts,
+  cashSales,
+  onCorrectFloat,
+}: {
+  shifts: { shift: Shift; summary: ShiftSummary | null }[];
+  cashSales: number;
+  onCorrectFloat?: (shift: Shift) => void;
+}) {
+  if (shifts.length === 0) {
     return (
       <div
         className="mt-6 p-4 rounded-2xl"
@@ -319,31 +356,78 @@ function ReconciliationBlock({ shift, cashSales }: { shift: Shift | null; cashSa
     );
   }
 
-  const openingFloat = Number(shift.opening_float);
-  const expected = openingFloat + cashSales;
+  return (
+    <div className="mt-6 space-y-3">
+      {shifts.map(({ shift, summary }, idx) => (
+        <ShiftRecon
+          key={shift.id}
+          shift={shift}
+          summary={summary}
+          title={shifts.length > 1 ? `Cash reconciliation · shift ${idx + 1} of ${shifts.length}` : 'Cash reconciliation'}
+          onCorrectFloat={onCorrectFloat ? () => onCorrectFloat(shift) : undefined}
+        />
+      ))}
+    </div>
+  );
+}
+
+// One shift's drawer: counted from the moment it opened until it closed.
+// For a closed shift, expected and difference are the ones saved at close.
+function ShiftRecon({
+  shift,
+  summary,
+  title,
+  onCorrectFloat,
+}: {
+  shift: Shift;
+  summary: ShiftSummary | null;
+  title: string;
+  onCorrectFloat?: () => void;
+}) {
+  const closed = shift.closed_at != null;
   const counted = shift.closing_count != null ? Number(shift.closing_count) : null;
-  const variance = counted != null ? counted - expected : null;
+  // Shifts closed since drawer pay outs keep their own numbers from the
+  // moment of closing; older ones are worked out again over their hours.
+  const breakdown = summary && {
+    opening_float: Number(shift.opening_float),
+    cash_sales: shift.cash_sales != null ? Number(shift.cash_sales) : summary.cash_sales,
+    cash_refunds: shift.cash_refunds != null ? Number(shift.cash_refunds) : summary.cash_refunds,
+    pay_outs: shift.pay_outs != null ? Number(shift.pay_outs) : summary.pay_outs,
+    pay_out_list: summary.pay_out_list,
+    expected: closed && shift.expected_close != null ? Number(shift.expected_close) : summary.expected,
+  };
+  const variance =
+    closed && shift.variance != null
+      ? Number(shift.variance)
+      : counted != null && breakdown ? counted - breakdown.expected : null;
   const good = variance != null && Math.abs(variance) < 0.05;
 
   return (
     <div
-      className="mt-6 p-4 rounded-2xl space-y-1 text-sm"
+      className="p-4 rounded-2xl space-y-1 text-sm"
       style={{
         background: 'linear-gradient(135deg, var(--cream-100), var(--cream-200))',
       }}
     >
-      <p className="text-[10px] uppercase tracking-widest text-[var(--ink-500)] font-semibold mb-2">
-        Cash reconciliation
-      </p>
-      <ReconRow label={`Opening float · ${shift.opened_by ?? '—'}`} value={openingFloat} />
-      <ReconRow label="Cash sales" value={cashSales} />
-      <div className="flex justify-between font-bold text-[var(--ink-900)] border-t border-[var(--cream-300)] pt-1 mt-1">
-        <span>Expected in drawer</span>
-        <span className="font-mono">RM {expected.toFixed(2)}</span>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+        <p className="text-[10px] uppercase tracking-widest text-[var(--ink-500)] font-semibold">
+          {title}
+        </p>
+        <p className="text-[11px] text-[var(--ink-500)] font-mono">
+          {timeOf(shift.opened_at)} – {shift.closed_at ? timeOf(shift.closed_at) : 'still open'}
+        </p>
       </div>
+      {breakdown ? (
+        <DrawerBreakdown summary={breakdown} openedBy={shift.opened_by} onCorrectFloat={onCorrectFloat} />
+      ) : (
+        <p className="text-xs text-[var(--ink-500)]">Could not load this shift&rsquo;s cash.</p>
+      )}
       {counted != null && (
         <>
-          <ReconRow label="Counted" value={counted} />
+          <ReconRow
+            label={`Total cash counted (including float)${shift.closed_by ? ` · ${shift.closed_by}` : ''}`}
+            value={counted}
+          />
           <div
             className={`flex justify-between font-bold rounded-lg px-2 py-1 mt-1 ${
               good
@@ -351,17 +435,15 @@ function ReconciliationBlock({ shift, cashSales }: { shift: Shift | null; cashSa
                 : 'bg-[var(--brand-50)] text-[var(--brand-700)]'
             }`}
           >
-            <span>Variance</span>
-            <span className="font-mono">
-              {(variance ?? 0) > 0 ? '+' : ''}RM {(variance ?? 0).toFixed(2)}
-            </span>
+            <span>{good ? 'Exact' : (variance ?? 0) < 0 ? 'Short' : 'Over'}</span>
+            <span className="font-mono">RM {Math.abs(variance ?? 0).toFixed(2)}</span>
           </div>
           {shift.notes && (
             <p className="text-[10px] text-[var(--ink-500)] mt-1">Note: {shift.notes}</p>
           )}
         </>
       )}
-      {counted == null && (
+      {!closed && (
         <p className="text-[10px] text-[var(--ink-500)] mt-2 leading-relaxed">
           Shift not yet closed. Close the shift from the Cashier page at end of day.
         </p>

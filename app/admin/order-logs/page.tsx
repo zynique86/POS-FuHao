@@ -1,7 +1,8 @@
 'use client';
 
 // Order and shop log — who removed, discounted, refunded or reprinted an
-// order, changed a table, opened or closed a shift, added an expense,
+// order, changed a table, opened or closed a shift, paid cash out of the
+// drawer, corrected a float, added an expense,
 // changed the menu, settings or staff logins, and who signed in or out.
 // Written by database triggers and RPCs; it can be added to but never edited
 // or deleted (migrations/data_foundations.sql, migrations/activity_log.sql).
@@ -26,7 +27,7 @@ const FILTERS: { key: FilterKey; label: string; actions: OrderLogAction[] | null
   {
     key: 'cash',
     label: 'Cash & shifts',
-    actions: ['shift_open', 'shift_close', 'shift_change', 'expense', 'refund', 'discount', 'reprint'],
+    actions: ['shift_open', 'shift_close', 'shift_change', 'float_correction', 'pay_out', 'expense', 'refund', 'discount', 'reprint'],
   },
   { key: 'menu', label: 'Menu & settings', actions: ['menu_change', 'settings_change'] },
   { key: 'staff', label: 'Staff & sign-ins', actions: ['staff_change', 'login', 'logout'] },
@@ -164,7 +165,9 @@ const BADGES: Record<OrderLogAction, Badge> = {
   shift_open: { label: '🔓 Shift opened', ...GREEN },
   shift_close: { label: '🔒 Shift closed', ...GREEN },
   shift_change: { label: '✎ Shift edited', ...RED },
+  float_correction: { label: '✎ Float corrected', ...RED },
   expense: { label: '💸 Expense', ...GOLD },
+  pay_out: { label: '💵 Pay out', ...GOLD },
   staff_change: { label: '👤 Staff login', ...RED },
   login: { label: '→ Signed in', ...GREY },
   logout: { label: '← Signed out', ...GREY },

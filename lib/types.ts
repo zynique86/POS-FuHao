@@ -305,7 +305,9 @@ export type OrderLogAction =
   | 'expense'
   | 'staff_change'      // staff login added/removed/edited in Supabase Auth
   | 'login'
-  | 'logout';
+  | 'logout'
+  | 'pay_out'           // cash paid out of the drawer during a shift
+  | 'float_correction'; // admin corrected a shift's opening float
 
 export type OrderLog = {
   id: number;
@@ -369,4 +371,8 @@ export type Expense = {
   note: string | null;
   created_by: string | null;
   created_at: string;
+  // Cash taken out of the drawer during an open shift (a pay out).  It is
+  // linked to that shift and comes off the shift's expected cash.
+  paid_from_drawer?: boolean;
+  shift_id?: number | null;
 };
