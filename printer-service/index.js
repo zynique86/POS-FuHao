@@ -104,11 +104,6 @@ function say(printer, text) {
   printer.raw(LF);
 }
 
-const PREORDER_PHONES = (process.env.PREORDER_PHONES || '0135711396, 0174968928')
-  .split(',')
-  .map((s) => s.trim())
-  .filter(Boolean);
-
 // Business-day timezone for date/receipt-number rendering.  Defaults to the
 // one lib/datetime.ts already uses so a cashier opening a browser from
 // another TZ still sees the shop's actual business day.
@@ -154,7 +149,6 @@ function driverFor(station) {
     station,
     width: RECEIPT_WIDTH,
     printChinese: PRINT_CHINESE,
-    preorderPhones: PREORDER_PHONES,
   });
   return DRIVERS[station];
 }

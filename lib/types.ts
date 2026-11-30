@@ -217,12 +217,6 @@ export type ShopSettings = {
   // RM added to each drink packed to take away (cup / bag).  0 = no charge.
   // Column added by migrations/takeaway.sql.
   takeaway_drink_fee?: number;
-  // Optional DuitNow merchant details — unset until the shop supplies them
-  // in Admin > Settings. When any of these is missing the cashier screen
-  // shows a decorative placeholder instead of generating an invalid QR.
-  duitnow_merchant_id?: string | null;
-  duitnow_merchant_name?: string | null;
-  duitnow_merchant_city?: string | null;
   updated_at: string;
 };
 

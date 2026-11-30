@@ -36,8 +36,6 @@ import { businessDayStartISO, businessTodayISO } from '@/lib/datetime';
 import { useSettings } from '@/lib/use-settings';
 import { cashDue } from '@/lib/pricing';
 import { newRequestKey } from '@/lib/request-key';
-import { buildDuitNowPayload } from '@/lib/duitnow';
-import { QRCodeSVG } from 'qrcode.react';
 import { PrinterTestButton } from '@/components/printer-test';
 import {
   applyRowEvent,
@@ -1447,7 +1445,7 @@ function PayModal({
       )}
 
       {method === 'duitnow_qr' && (
-        <DuitNowPanel amount={amount} orderId={order.id} code={orderCode(order)} busy={busy} onConfirm={confirm} />
+        <DuitNowPanel amount={amount} code={orderCode(order)} busy={busy} onConfirm={confirm} />
       )}
 
       {method === 'card' && (
@@ -1483,19 +1481,16 @@ function PayModal({
 }
 
 // ─── DuitNow QR ──────────────────────────────────────────────────────────
-// Live QR for the current amount. Reads the merchant's DuitNow registration
-// from `shop_settings`; when any of the three fields (ID, name, city) is
-// unset the panel shows a decorative placeholder instead of rendering an
-// invalid QR a customer's bank app would reject.
+// Shows the shop's static TNG / DuitNow QR (uploaded in Admin > Settings >
+// QR payment). Until one is uploaded the panel shows a decorative
+// placeholder and points the cashier to the upload screen.
 function DuitNowPanel({
   amount,
-  orderId,
   code,
   busy,
   onConfirm,
 }: {
   amount: number;
-  orderId: number;
   code: string;
   busy: boolean;
   onConfirm: () => void;
@@ -1503,28 +1498,6 @@ function DuitNowPanel({
   const settings = useSettings();
   const shopQrUrl = (settings.payment_qr_url || '').trim();
   const [fullScreen, setFullScreen] = useState(false);
-  const merchantId = (settings.duitnow_merchant_id || '').trim();
-  const merchantName = (settings.duitnow_merchant_name || '').trim();
-  const merchantCity = (settings.duitnow_merchant_city || '').trim();
-  const ready = !!(merchantId && merchantName && merchantCity);
-
-  let payload: string | null = null;
-  let payloadError: string | null = null;
-  if (ready) {
-    try {
-      payload = buildDuitNowPayload({
-        merchantId,
-        merchantName,
-        merchantCity,
-        amount,
-        referenceId: String(orderId),
-      });
-    } catch (e) {
-      payloadError = e instanceof Error ? e.message : String(e);
-    }
-  }
-
-  // The shop's own static QR (uploaded in Admin > Settings) takes priority.
   // A static QR has no amount inside it, so the customer types the amount in
   // their app — show it big, and make the cashier check the money arrived.
   if (shopQrUrl) {
@@ -1569,24 +1542,12 @@ function DuitNowPanel({
         style={{ background: 'linear-gradient(135deg, var(--brand-600), var(--brand-800))' }}
       >
         <div className="w-48 h-48 bg-white rounded-xl p-3 flex items-center justify-center">
-          {payload ? (
-            <QRCodeSVG value={payload} size={168} level="M" includeMargin={false} />
-          ) : (
-            <div className="w-full h-full bg-[url('data:image/svg+xml;utf8,<svg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2032%2032%22><rect%20fill=%22white%22%20width=%2232%22%20height=%2232%22/><g%20fill=%22black%22><rect%20x=%220%22%20y=%220%22%20width=%227%22%20height=%227%22/><rect%20x=%222%22%20y=%222%22%20width=%223%22%20height=%223%22%20fill=%22white%22/><rect%20x=%2225%22%20y=%220%22%20width=%227%22%20height=%227%22/><rect%20x=%2227%22%20y=%222%22%20width=%223%22%20height=%223%22%20fill=%22white%22/><rect%20x=%220%22%20y=%2225%22%20width=%227%22%20height=%227%22/><rect%20x=%222%22%20y=%2227%22%20width=%223%22%20height=%223%22%20fill=%22white%22/><rect%20x=%229%22%20y=%222%22%20width=%222%22%20height=%222%22/><rect%20x=%2213%22%20y=%222%22%20width=%222%22%20height=%222%22/><rect%20x=%2217%22%20y=%222%22%20width=%222%22%20height=%222%22/><rect%20x=%2221%22%20y=%222%22%20width=%222%22%20height=%222%22/><rect%20x=%229%22%20y=%229%22%20width=%2214%22%20height=%2214%22/><rect%20x=%2211%22%20y=%2211%22%20width=%2210%22%20height=%2210%22%20fill=%22white%22/><rect%20x=%2213%22%20y=%2213%22%20width=%206%22%20height=%206%22/></g></svg>')] bg-contain bg-no-repeat bg-center" />
-          )}
+          <div className="w-full h-full bg-[url('data:image/svg+xml;utf8,<svg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2032%2032%22><rect%20fill=%22white%22%20width=%2232%22%20height=%2232%22/><g%20fill=%22black%22><rect%20x=%220%22%20y=%220%22%20width=%227%22%20height=%227%22/><rect%20x=%222%22%20y=%222%22%20width=%223%22%20height=%223%22%20fill=%22white%22/><rect%20x=%2225%22%20y=%220%22%20width=%227%22%20height=%227%22/><rect%20x=%2227%22%20y=%222%22%20width=%223%22%20height=%223%22%20fill=%22white%22/><rect%20x=%220%22%20y=%2225%22%20width=%227%22%20height=%227%22/><rect%20x=%222%22%20y=%2227%22%20width=%223%22%20height=%223%22%20fill=%22white%22/><rect%20x=%229%22%20y=%222%22%20width=%222%22%20height=%222%22/><rect%20x=%2213%22%20y=%222%22%20width=%222%22%20height=%222%22/><rect%20x=%2217%22%20y=%222%22%20width=%222%22%20height=%222%22/><rect%20x=%2221%22%20y=%222%22%20width=%222%22%20height=%222%22/><rect%20x=%229%22%20y=%229%22%20width=%2214%22%20height=%2214%22/><rect%20x=%2211%22%20y=%2211%22%20width=%2210%22%20height=%2210%22%20fill=%22white%22/><rect%20x=%2213%22%20y=%2213%22%20width=%206%22%20height=%206%22/></g></svg>')] bg-contain bg-no-repeat bg-center" />
         </div>
       </div>
-      {ready && payload ? (
-        <p className="text-xs text-[var(--ink-400)] mb-4">
-          RM {amount.toFixed(2)} · DuitNow · Order {code}
-        </p>
-      ) : (
-        <p className="text-xs text-[var(--ink-400)] mb-4">
-          {payloadError
-            ? `DuitNow QR unavailable: ${payloadError}`
-            : 'No shop QR yet. Upload it in Admin > Settings > QR payment.'}
-        </p>
-      )}
+      <p className="text-xs text-[var(--ink-400)] mb-4">
+        No shop QR yet. Upload it in Admin &gt; Settings &gt; QR payment.
+      </p>
       <ConfirmBtn onClick={onConfirm} disabled={busy} busy={busy}>
         Customer Paid — Confirm
       </ConfirmBtn>

@@ -22,10 +22,6 @@ export type Shift = {
   pay_outs?: number | null;
 };
 
-export function todayISODate(): string {
-  return businessTodayISO();
-}
-
 // Fetch the shift that is still open, whatever day it was opened.  A late
 // shift opened at 6 PM stays the open shift after midnight until someone
 // closes it (it used to vanish at 12 AM because it was looked up by date).
@@ -43,7 +39,7 @@ export async function openShift(openingFloat: number, openedBy: string): Promise
   const { data, error } = await supabase
     .from('shift_opens')
     .insert({
-      business_date: todayISODate(),
+      business_date: businessTodayISO(),
       opening_float: openingFloat,
       opened_by: openedBy,
     })

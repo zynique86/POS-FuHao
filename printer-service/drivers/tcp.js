@@ -10,7 +10,7 @@
 //     printLayout, openDrawer, status }
 //
 // Config:
-//   { transport: 'tcp', ip, station, width, printChinese, timeout, preorderPhones }
+//   { transport: 'tcp', ip, station, width, printChinese, timeout }
 //
 // If `ip` is missing, every method falls back to a labelled console log of
 // what would have been printed — handy for development without hardware.
@@ -44,11 +44,6 @@ function hasRealName(s) {
   return true;
 }
 
-function money(v) {
-  const n = Number(v) || 0;
-  return (n < 0 ? '-' : '') + Math.abs(n).toFixed(2);
-}
-
 function padRow(left, right, width) {
   const l = String(left);
   const r = String(right);
@@ -76,7 +71,6 @@ function create(config) {
     width = 42,
     printChinese = false,
     timeout = 15000,
-    preorderPhones = [],
   } = config || {};
 
   function makePrinter() {

@@ -18,7 +18,6 @@ Copy these into `.env` beside `index.js`. **Never commit `.env`.**
 | `PRINTER_IP` | optional | Legacy single-printer fallback when a station IP is unset. |
 | `SHOP_NAME` | optional | Fallback header name if `shop_settings` is empty. |
 | `RECEIPT_WIDTH` | optional | Columns per line (default 42). |
-| `PREORDER_PHONES` | optional | Comma-separated phone numbers printed at the foot of each receipt. |
 | `PRINT_CHINESE` | optional | `true` to send GB18030 CJK; default is English-only. |
 | `BUSINESS_TZ` | optional | IANA timezone used for the receipt date and the `YYYYMMDD-NNNN` receipt number (default `Asia/Kuala_Lumpur`). |
 | `KITCHEN_STATION_LABEL` | optional | Footer station label on kitchen tickets (default `GRILL`). |
