@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase';
 import { AdminPageHeader } from '@/components/ui';
 import { fetchShiftForDate, type Shift } from '@/lib/shifts';
 import { businessDateStartISO, businessTodayISO, nextDateISO } from '@/lib/datetime';
+import { orderTypeOf } from '@/lib/order-type';
 
 type OrderRow = {
   id: number;
@@ -12,6 +13,8 @@ type OrderRow = {
   payment_method: string | null;
   paid_at: string | null;
   status: string;
+  table_number: number | null;
+  order_type?: 'dine_in' | 'takeaway';
 };
 type ItemRow = {
   order_id: number;
@@ -39,7 +42,8 @@ export default function ZReportPage() {
       const [ordersRes, itemsRes, shiftRes] = await Promise.all([
         supabase
           .from('orders')
-          .select('id, total, payment_method, paid_at, status')
+          // '*' so databases without the take away columns still load.
+          .select('*')
           .not('paid_at', 'is', null)
           .gte('paid_at', dayStartISO)
           .lt('paid_at', dayEndISO),
@@ -86,7 +90,15 @@ export default function ZReportPage() {
     }
     const topSellers = [...sellerMap.entries()].sort((a, b) => b[1].qty - a[1].qty).slice(0, 15);
 
-    return { revenue, orderCount, avg, voids: voids.length, voidValue, methodMap, topSellers };
+    // Dine-in vs take away split.
+    const byType = { dine_in: { count: 0, revenue: 0 }, takeaway: { count: 0, revenue: 0 } };
+    for (const o of orders) {
+      const t = byType[orderTypeOf(o)];
+      t.count += 1;
+      t.revenue += Number(o.total);
+    }
+
+    return { revenue, orderCount, avg, voids: voids.length, voidValue, methodMap, topSellers, byType };
   }, [orders, items]);
 
   return (
@@ -128,6 +140,30 @@ export default function ZReportPage() {
             <Tile label="Avg order" value={`RM ${stats.avg.toFixed(2)}`} />
             <Tile label="Voids" value={`${stats.voids} · RM ${stats.voidValue.toFixed(2)}`} />
           </div>
+
+          <section className="bg-white rounded-3xl p-6 border border-[var(--ink-200)] mb-6" style={{ boxShadow: 'var(--shadow-sm)' }}>
+            <h2 className="text-lg font-bold text-[var(--ink-900)] mb-4">Dine-in vs take away</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {([
+                { k: 'dine_in' as const, label: '🍽️ Dine-in' },
+                { k: 'takeaway' as const, label: '🥡 Take away' },
+              ]).map(({ k, label }) => {
+                const t = stats.byType[k];
+                const pct = stats.revenue > 0 ? (t.revenue / stats.revenue) * 100 : 0;
+                return (
+                  <div key={k} className="rounded-2xl bg-[var(--cream-100)] p-4">
+                    <div className="flex justify-between items-baseline">
+                      <span className="font-semibold text-[var(--ink-800)]">{label}</span>
+                      <span className="text-xs text-[var(--ink-500)]">
+                        {t.count} order{t.count === 1 ? '' : 's'} · {pct.toFixed(0)}%
+                      </span>
+                    </div>
+                    <p className="mt-1 text-2xl font-mono font-bold text-[var(--brand-700)]">RM {t.revenue.toFixed(2)}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <section className="bg-white rounded-3xl p-6 border border-[var(--ink-200)]" style={{ boxShadow: 'var(--shadow-sm)' }}>

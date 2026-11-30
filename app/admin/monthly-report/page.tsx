@@ -133,7 +133,7 @@ export default function MonthlyReportPage() {
   const categoryBreakdown = useMemo(() => {
     const out: Record<string, number> = {};
     for (const it of items) {
-      const cat = it.menu_item_id ? menuMap.get(it.menu_item_id) ?? 'Other' : 'Other';
+      const cat = (it.menu_item_id ? menuMap.get(it.menu_item_id) : undefined) ?? it.category ?? 'Other';
       out[cat] = (out[cat] || 0) + Number(it.price_at_time) * Number(it.qty);
     }
     return out;

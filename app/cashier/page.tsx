@@ -21,6 +21,7 @@ import {
   type PayMethod,
 } from '@/lib/types';
 import { removeOrder, changeTable, logItemRemoval } from '@/lib/order-actions';
+import { isTakeaway, orderLabel, orderShortLabel, orderTypeOf, pricingSettingsFor, takeawayNumber } from '@/lib/order-type';
 import { businessDayStartISO } from '@/lib/datetime';
 import { useSettings } from '@/lib/use-settings';
 import { roundToNearest5Sen } from '@/lib/pricing';
@@ -742,7 +743,7 @@ function RefundModal({
   }
 
   return (
-    <ModalShell onClose={onCancel} title="Refund order" sub={`Table ${order.table_number} · Order #${order.id}`}>
+    <ModalShell onClose={onCancel} title="Refund order" sub={`${orderLabel(order)} · Order #${order.id}`}>
       <div className="bg-[var(--brand-50)] border border-[var(--brand-100)] rounded-2xl p-4 mb-4 text-center">
         <p className="text-xs uppercase tracking-widest text-[var(--ink-500)] font-semibold">
           Refunding
@@ -888,7 +889,7 @@ function RemoveOrderModal({
   }
 
   return (
-    <ModalShell onClose={onCancel} title="Remove order" sub={`Table ${order.table_number} · Order #${order.id}`}>
+    <ModalShell onClose={onCancel} title="Remove order" sub={`${orderLabel(order)} · Order #${order.id}`}>
       <div className="bg-[var(--brand-50)] border border-[var(--brand-100)] rounded-2xl p-4 mb-4 text-center">
         <p className="text-sm text-[var(--ink-700)]">
           This removes the whole order ({activeCount} item{activeCount === 1 ? '' : 's'}) from the
@@ -989,10 +990,20 @@ function UnpaidCard({ order, onOpen }: { order: Order; onOpen: () => void }) {
       style={{ boxShadow: 'var(--shadow-sm)' }}
     >
       <div className="flex items-baseline justify-between mb-3">
-        <div>
-          <p className="text-[10px] uppercase tracking-widest text-[var(--ink-500)]">Table</p>
-          <p className="text-2xl font-bold text-[var(--ink-900)]">{order.table_number}</p>
-        </div>
+        {isTakeaway(order) ? (
+          <div className="min-w-0">
+            <p className="text-[10px] uppercase tracking-widest text-[var(--gold-600)] font-bold">🥡 Take away</p>
+            <p className="text-2xl font-bold text-[var(--ink-900)]">{takeawayNumber(order)}</p>
+            {order.customer_name && (
+              <p className="text-xs text-[var(--ink-700)] font-semibold truncate">{order.customer_name}</p>
+            )}
+          </div>
+        ) : (
+          <div>
+            <p className="text-[10px] uppercase tracking-widest text-[var(--ink-500)]">Table</p>
+            <p className="text-2xl font-bold text-[var(--ink-900)]">{order.table_number}</p>
+          </div>
+        )}
         <span className="text-[10px] text-[var(--ink-400)] font-mono">#{order.id}</span>
       </div>
       <p className="text-xs text-[var(--ink-500)] mb-1">
@@ -1028,7 +1039,7 @@ function PaidChip({ order, onOpen }: { order: Order; onOpen: () => void }) {
       style={{ boxShadow: 'var(--shadow-sm)' }}
     >
       <div className="flex items-baseline justify-between">
-        <span className="font-bold text-[var(--ink-800)] text-sm">T{order.table_number}</span>
+        <span className="font-bold text-[var(--ink-800)] text-sm">{orderShortLabel(order)}</span>
         <span className="text-[10px] text-[var(--ink-400)] font-mono">#{order.id}</span>
       </div>
       <div className="font-mono text-xs text-[var(--brand-700)] font-bold mt-1">
@@ -1068,7 +1079,11 @@ function OrderMenuModal({
   const remaining = Math.max(0, Number(order.total) - paidSoFar);
 
   return (
-    <ModalShell onClose={onClose} title={`Table ${order.table_number}`} sub={`Order #${order.id}`}>
+    <ModalShell
+      onClose={onClose}
+      title={orderLabel(order)}
+      sub={`Order #${order.id}${isTakeaway(order) && order.customer_phone ? ` · 📞 ${order.customer_phone}` : ''}`}
+    >
       <ul className="space-y-1 mb-4 text-sm max-h-64 overflow-y-auto -mx-1 px-1">
         {order.items.map((i) => {
           const voided = !!i.voided_at;
@@ -1084,6 +1099,11 @@ function OrderMenuModal({
                 {i.name_snapshot}
                 {i.name_zh_snapshot && (
                   <span className="text-[var(--ink-400)]"> · {i.name_zh_snapshot}</span>
+                )}
+                {i.options && (
+                  <span className="block text-[11px] text-[var(--gold-600)] font-semibold truncate">
+                    {i.options}
+                  </span>
                 )}
               </span>
               <span className="font-mono w-20 text-right">
@@ -1142,7 +1162,13 @@ function OrderMenuModal({
               {Number(order.discount) > 0 ? 'Edit discount' : 'Discount'}
             </SecondaryBtn>
             <SecondaryBtn onClick={onSplit}>Split bill</SecondaryBtn>
-            <SecondaryBtn onClick={onChangeTable}>🔀 Change table</SecondaryBtn>
+            {isTakeaway(order) ? (
+              <span className="w-full flex items-center justify-center text-center text-xs font-semibold text-[var(--gold-600)] bg-[var(--gold-400)]/15 rounded-2xl px-2">
+                🥡 Take away
+              </span>
+            ) : (
+              <SecondaryBtn onClick={onChangeTable}>🔀 Change table</SecondaryBtn>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-2">
             {paidSoFar > 0 ? (
@@ -1235,7 +1261,7 @@ function PayModal({
   }
 
   return (
-    <ModalShell onClose={onCancel} title={`Table ${order.table_number}`} sub={label ? label : `Order #${order.id}`}>
+    <ModalShell onClose={onCancel} title={orderLabel(order)} sub={label ? label : `Order #${order.id}`}>
       <div className="text-center mb-6 py-5 rounded-2xl"
            style={{ background: 'linear-gradient(135deg, var(--brand-50), var(--cream-100))' }}>
         <p className="text-xs uppercase tracking-widest text-[var(--ink-500)]">Amount due</p>
@@ -1495,7 +1521,7 @@ function SplitModal({
   const perHead = useMemo(() => Math.round((remaining / n) * 100) / 100, [remaining, n]);
 
   return (
-    <ModalShell onClose={onCancel} title="Split bill" sub={`Table ${order.table_number}`}>
+    <ModalShell onClose={onCancel} title="Split bill" sub={orderLabel(order)}>
       <div className="text-center mb-6 py-4 rounded-2xl"
            style={{ background: 'linear-gradient(135deg, var(--brand-50), var(--cream-100))' }}>
         <p className="text-xs uppercase tracking-widest text-[var(--ink-500)]">Remaining to split</p>
@@ -1601,7 +1627,8 @@ function VoidModal({
     const { computeBreakdown } = await import('@/lib/pricing');
     const { fetchSettings } = await import('@/lib/settings');
     const s = await fetchSettings();
-    const b = computeBreakdown(activeSubtotal, s, Number(order.discount) || 0);
+    // Take away orders carry no service charge.
+    const b = computeBreakdown(activeSubtotal, pricingSettingsFor(s, orderTypeOf(order)), Number(order.discount) || 0);
 
     await supabase.from('orders').update({
       subtotal: b.subtotal,
@@ -1622,7 +1649,8 @@ function VoidModal({
       .eq('id', menuItemId)
       .maybeSingle();
     await loadCategories(true);
-    const voidStation = stationForCategory(menuRow?.category);
+    // Custom lines have no menu row — use the category they were rung up under.
+    const voidStation = stationForCategory(menuRow?.category ?? item?.category);
 
     await supabase.from('print_jobs').insert({
       order_id: order.id,
@@ -1639,7 +1667,7 @@ function VoidModal({
   }
 
   return (
-    <ModalShell onClose={onCancel} title="Remove item" sub={`Table ${order.table_number} · Order #${order.id}`}>
+    <ModalShell onClose={onCancel} title="Remove item" sub={`${orderLabel(order)} · Order #${order.id}`}>
       <div className="bg-[var(--brand-50)] border border-[var(--brand-100)] rounded-2xl p-4 mb-4">
         <p className="text-[var(--ink-800)]">
           <span className="font-mono text-[var(--ink-500)]">{item.qty}×</span>{' '}
@@ -1745,7 +1773,7 @@ function DiscountModal({
   }
 
   return (
-    <ModalShell onClose={onCancel} title="Discount" sub={`Table ${order.table_number}`}>
+    <ModalShell onClose={onCancel} title="Discount" sub={orderLabel(order)}>
       <div className="grid grid-cols-2 gap-2 mb-4">
         <button
           onClick={() => setMode('amount')}

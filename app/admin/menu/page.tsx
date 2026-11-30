@@ -10,9 +10,11 @@ import {
   findCategory,
   loadCategories,
   sortByCategoryOrder,
+  sortMenuItems,
   useMenuCategories,
   type MenuCategory,
 } from '@/lib/categories';
+import { addonPrice, addonTag } from '@/lib/modifiers';
 
 // Display metadata for the printer each category routes to.  Routing itself
 // comes from the category list (Categories & printers); this is only for the
@@ -29,6 +31,7 @@ type Draft = {
   name_zh: string;
   price: string;
   price_cold: string;   // drinks only — leave blank for a single-price item
+  share_discount: string; // RM off per pax for a shared plate; blank/0 = no sharing
   image_url: string;
   options_available: ItemModifier[];
   category: string;
@@ -41,6 +44,7 @@ const EMPTY: Draft = {
   name_zh: '',
   price: '',
   price_cold: '',
+  share_discount: '',
   image_url: '',
   options_available: [],
   category: 'Dim Sum',
@@ -57,6 +61,13 @@ export default function AdminMenuPage() {
   const [uploading, setUploading] = useState(false);
   const [showCategories, setShowCategories] = useState(false);
   const categories = useMenuCategories();
+  // True once migrations/share_plate.sql has added menu_items.share_discount.
+  const hasShareColumn = items.some((i) => 'share_discount' in i);
+  // True once migrations/menu_item_order.sql has added menu_items.position.
+  const hasPositionColumn = items.some((i) => 'position' in i);
+  // Reorder mode: the category being reordered and its items, top to bottom.
+  const [reorder, setReorder] = useState<{ category: string; list: MenuItem[] } | null>(null);
+  const [savingOrder, setSavingOrder] = useState(false);
 
   async function uploadImageFile(file: File): Promise<string> {
     const ext = (file.name.split('.').pop() ?? 'jpg').toLowerCase();
@@ -107,7 +118,7 @@ export default function AdminMenuPage() {
 
   const grouped = useMemo(() => {
     const m = new Map<string, MenuItem[]>();
-    for (const i of items) {
+    for (const i of sortMenuItems(items)) {
       const c = i.category || 'Other';
       if (!m.has(c)) m.set(c, []);
       m.get(c)!.push(i);
@@ -128,6 +139,7 @@ export default function AdminMenuPage() {
       name_zh: item.name_zh ?? '',
       price: String(item.price),
       price_cold: item.price_cold != null ? String(item.price_cold) : '',
+      share_discount: Number(item.share_discount) > 0 ? Number(item.share_discount).toFixed(2) : '',
       image_url: item.image_url ?? '',
       options_available: Array.isArray(item.options_available) ? item.options_available : [],
       category: item.category || 'Other',
@@ -148,6 +160,22 @@ export default function AdminMenuPage() {
     if (coldNum !== null && (!Number.isFinite(coldNum) || coldNum < 0)) {
       return setErr('Cold price must be a non-negative number (or blank)');
     }
+    const shareTrim = draft.share_discount.trim();
+    const shareNum = shareTrim ? Number(shareTrim) : 0;
+    if (!Number.isFinite(shareNum) || shareNum < 0) {
+      return setErr('Shared-plate discount must be a number of 0 or more (or blank)');
+    }
+    if (shareNum > 0 && shareNum >= priceNum) {
+      return setErr('Shared-plate discount must be less than the price');
+    }
+    // Every add-on price must be a valid amount; store it rounded to sen and
+    // drop it when free so the menu row stays tidy.
+    const badMod = draft.options_available.find((m) => Number.isNaN(m.price as number) || Number(m.price) < 0);
+    if (badMod) return setErr(`Add-on price for "${badMod.label}" must be a number of 0 or more`);
+    const mods = draft.options_available.map((m) => {
+      const p = addonPrice(m);
+      return p > 0 ? { label: m.label, label_zh: m.label_zh, price: p } : { label: m.label, label_zh: m.label_zh };
+    });
     setSaving(true);
     setErr(null);
     const payload = {
@@ -155,14 +183,25 @@ export default function AdminMenuPage() {
       name_zh: draft.name_zh.trim() || null,
       price: priceNum,
       price_cold: coldNum,
+      // Only sent once migrations/share_plate.sql has added the column, so
+      // saving still works on a database that hasn't been updated yet.
+      ...(hasShareColumn ? { share_discount: Math.round(shareNum * 100) / 100 } : {}),
       image_url: draft.image_url.trim() || null,
-      options_available: draft.options_available,
+      options_available: mods,
       category: draft.category.trim() || 'Other',
       is_available: draft.is_available,
       temporarily_disabled: draft.temporarily_disabled,
       // Station is DERIVED from the category so it always matches the printer
       // the item routes to (Noodles → kitchen, Drinks → bar, else → cashier).
       station: stationForCategory(draft.category.trim() || 'Other'),
+      // New items, and items moved to another category, go to the end of
+      // their category.  Only sent once migrations/menu_item_order.sql has run.
+      ...(hasPositionColumn &&
+      (!draft.id ||
+        items.find((i) => i.id === draft.id)?.category.trim().toLowerCase() !==
+          (draft.category.trim() || 'Other').toLowerCase())
+        ? { position: endPosition(draft.category.trim() || 'Other', draft.id) }
+        : {}),
     };
     const { error } = draft.id
       ? await supabase.from('menu_items').update(payload).eq('id', draft.id)
@@ -170,6 +209,38 @@ export default function AdminMenuPage() {
     setSaving(false);
     if (error) return setErr(error.message);
     setDraft(null);
+    load();
+  }
+
+  // Position for an item put at the end of a category.
+  function endPosition(category: string, exceptId?: number) {
+    const k = category.trim().toLowerCase();
+    return (
+      items
+        .filter((i) => i.id !== exceptId && (i.category || 'Other').trim().toLowerCase() === k)
+        .reduce((m, i) => Math.max(m, Number(i.position) || 0), 0) + 10
+    );
+  }
+
+  function moveInReorder(idx: number, dir: -1 | 1) {
+    if (!reorder) return;
+    const j = idx + dir;
+    if (j < 0 || j >= reorder.list.length) return;
+    const next = [...reorder.list];
+    [next[idx], next[j]] = [next[j], next[idx]];
+    setReorder({ ...reorder, list: next });
+  }
+
+  async function saveOrder() {
+    if (!reorder) return;
+    setSavingOrder(true);
+    setErr(null);
+    const { error } = await supabase.rpc('reorder_menu_items', {
+      p_ids: reorder.list.map((i) => i.id),
+    });
+    setSavingOrder(false);
+    if (error) return setErr(`Could not save the order: ${error.message}`);
+    setReorder(null);
     load();
   }
 
@@ -189,7 +260,7 @@ export default function AdminMenuPage() {
   }
 
   return (
-    <main className="min-h-[calc(100vh-56px)] max-w-[1200px] mx-auto px-4 md:px-6 py-6">
+    <main className="min-h-[calc(100vh-56px)] w-full max-w-[1200px] mx-auto px-4 md:px-6 py-6">
       <AdminPageHeader
         title="Menu"
         right={
@@ -253,8 +324,72 @@ export default function AdminMenuPage() {
                     );
                   })()}
                 </h2>
-                <span className="text-xs text-[var(--ink-400)] font-mono">{list.length}</span>
+                {reorder?.category === category ? (
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => setReorder(null)}
+                      disabled={savingOrder}
+                      className="text-xs px-4 py-2 rounded-lg bg-white border border-[var(--ink-200)] text-[var(--ink-800)] font-bold disabled:opacity-40"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={saveOrder}
+                      disabled={savingOrder}
+                      className="text-xs px-4 py-2 rounded-lg text-white font-bold disabled:opacity-40"
+                      style={{ background: 'linear-gradient(135deg, var(--brand-600), var(--brand-800))' }}
+                    >
+                      {savingOrder ? 'Saving…' : 'Save order'}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs text-[var(--ink-400)] font-mono">{list.length}</span>
+                    {list.length > 1 && (
+                      <button
+                        onClick={() => {
+                          setErr(null);
+                          setReorder({ category, list });
+                        }}
+                        disabled={!hasPositionColumn || reorder !== null}
+                        title={hasPositionColumn ? 'Change the order items show on the POS' : 'Needs the menu order database update first'}
+                        className="text-xs px-3 py-2 rounded-lg bg-white border border-[var(--ink-200)] hover:bg-[var(--cream-100)] text-[var(--ink-800)] font-bold disabled:opacity-40"
+                      >
+                        ↕ Reorder
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
+              {reorder?.category === category ? (
+                <ul className="divide-y divide-[var(--ink-100)]">
+                  {reorder.list.map((item, idx) => (
+                    <li key={item.id} className="flex items-center gap-3 px-5 py-3 bg-[var(--cream-50)]">
+                      <span className="w-6 text-right font-mono text-sm text-[var(--ink-400)]">{idx + 1}</span>
+                      <div className="flex-1 min-w-0">
+                        <div className="font-bold text-[var(--ink-900)] truncate">{item.name_en}</div>
+                        {item.name_zh && <div className="text-sm text-[var(--ink-500)] truncate">{item.name_zh}</div>}
+                      </div>
+                      <button
+                        onClick={() => moveInReorder(idx, -1)}
+                        disabled={idx === 0 || savingOrder}
+                        aria-label={`Move ${item.name_en} up`}
+                        className="w-12 h-12 rounded-xl bg-white border border-[var(--ink-200)] text-lg font-bold text-[var(--ink-800)] active:bg-[var(--cream-200)] disabled:opacity-25"
+                      >
+                        ▲
+                      </button>
+                      <button
+                        onClick={() => moveInReorder(idx, 1)}
+                        disabled={idx === reorder.list.length - 1 || savingOrder}
+                        aria-label={`Move ${item.name_en} down`}
+                        className="w-12 h-12 rounded-xl bg-white border border-[var(--ink-200)] text-lg font-bold text-[var(--ink-800)] active:bg-[var(--cream-200)] disabled:opacity-25"
+                      >
+                        ▼
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
               <ul className="divide-y divide-[var(--ink-100)]">
                 {list.map((item) => (
                   <li
@@ -330,6 +465,7 @@ export default function AdminMenuPage() {
                   </li>
                 ))}
               </ul>
+              )}
             </section>
           ))}
         </div>
@@ -467,6 +603,30 @@ export default function AdminMenuPage() {
               </Field>
             </div>
 
+            <Field label="Shared plate: discount per pax (RM)">
+              <input
+                type="number"
+                step="0.10"
+                min="0"
+                value={draft.share_discount}
+                onChange={(e) => setDraft({ ...draft, share_discount: e.target.value })}
+                placeholder="Blank = can't share"
+                disabled={!hasShareColumn}
+                className="w-full px-4 py-3 border border-[var(--ink-200)] rounded-xl font-mono focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)] disabled:bg-[var(--ink-100)]"
+              />
+              <span className="text-xs text-[var(--ink-400)]">
+                {hasShareColumn
+                  ? (() => {
+                      const p = Number(draft.price) || 0;
+                      const d = Number(draft.share_discount) || 0;
+                      return d > 0
+                        ? `One plate for 2 pax = RM ${(p - d).toFixed(2)} × 2 = RM ${((p - d) * 2).toFixed(2)}. Separate plates stay RM ${p.toFixed(2)} each.`
+                        : 'Lets staff order one plate cooked for several people, each pax paying less. Noodles start at 0.50.';
+                    })()
+                  : 'Needs the share_plate database update before it can be used.'}
+              </span>
+            </Field>
+
             <Field label="Category">
               <select
                 value={draft.category}
@@ -513,20 +673,40 @@ export default function AdminMenuPage() {
                 Modifiers for this item
               </span>
 
-              {/* Current list */}
+              {/* Current list — one row each, with its add-on price.  The
+                  price is added to the item's price when the waiter picks
+                  it (0 or blank = free). */}
               {draft.options_available.length > 0 ? (
-                <div className="flex flex-wrap gap-2 mb-3 min-w-0">
+                <ul className="space-y-2 mb-3 min-w-0">
                   {draft.options_available.map((mod, idx) => (
-                    <span
-                      key={idx}
-                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold text-white max-w-full"
-                      style={{
-                        background: 'linear-gradient(135deg, var(--gold-500), var(--brand-600))',
-                      }}
+                    <li
+                      key={`${mod.label}-${idx}`}
+                      className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 px-3 py-2 rounded-xl bg-[var(--cream-100)] border border-[var(--ink-100)]"
                     >
-                      <span className="min-w-0 break-words">
+                      <span className="min-w-0 break-words text-sm font-semibold text-[var(--ink-800)]">
                         {mod.label}
-                        {mod.label_zh && <span className="opacity-90"> · {mod.label_zh}</span>}
+                        {mod.label_zh && <span className="text-[var(--ink-500)] font-normal"> · {mod.label_zh}</span>}
+                        {addonTag(mod) ? (
+                          <span className="ml-2 text-xs font-mono font-bold text-[var(--brand-700)]">{addonTag(mod)}</span>
+                        ) : (
+                          <span className="ml-2 text-xs text-[var(--ink-400)] font-normal">free</span>
+                        )}
+                      </span>
+                      <span className="flex items-center gap-1 text-xs text-[var(--ink-500)]">
+                        +RM
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          defaultValue={addonPrice(mod) > 0 ? addonPrice(mod).toFixed(2) : ''}
+                          placeholder="0.00"
+                          aria-label={`Add-on price for ${mod.label}`}
+                          onBlur={(e) => {
+                            const next = [...draft.options_available];
+                            next[idx] = { ...mod, price: parsePriceInput(e.target.value) };
+                            setDraft({ ...draft, options_available: next });
+                          }}
+                          className="w-20 px-2 py-1.5 border border-[var(--ink-200)] rounded-lg text-sm font-mono text-right bg-white focus:border-[var(--brand-500)] focus:outline-none"
+                        />
                       </span>
                       <button
                         type="button"
@@ -536,17 +716,17 @@ export default function AdminMenuPage() {
                             options_available: draft.options_available.filter((_, i) => i !== idx),
                           })
                         }
-                        className="w-4 h-4 rounded-full bg-white/20 hover:bg-white/40 text-white text-[10px] flex items-center justify-center shrink-0"
+                        className="w-7 h-7 rounded-full bg-[var(--brand-50)] hover:bg-[var(--brand-100)] text-[var(--brand-700)] text-xs flex items-center justify-center shrink-0"
                         aria-label="Remove modifier"
                       >
                         ✕
                       </button>
-                    </span>
+                    </li>
                   ))}
-                </div>
+                </ul>
               ) : (
                 <p className="text-xs text-[var(--ink-400)] mb-3">
-                  No modifiers yet. Add custom ones or tap a suggestion below.
+                  No modifiers yet. Add one below. Give it a price if it costs extra (e.g. Add prawn +RM1.00).
                 </p>
               )}
 
@@ -620,44 +800,88 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-// Small inline editor to add a custom modifier chip (English + optional Chinese).
+// Turn what the admin typed in an add-on price box into a number.
+// Blank = free (undefined).  Anything that isn't a number becomes NaN so
+// save() can refuse it instead of silently charging the wrong amount.
+function parsePriceInput(raw: string): number | undefined {
+  const t = raw.trim().replace(/^rm\s*/i, '').replace(/^\+/, '');
+  if (!t) return undefined;
+  if (!/^\d+(\.\d{0,2})?$/.test(t)) return NaN;
+  return Math.round(Number(t) * 100) / 100;
+}
+
+// Small inline editor to add a custom modifier (English + optional Chinese +
+// optional add-on price).
 function ModifierAdder({ onAdd }: { onAdd: (m: ItemModifier) => void }) {
   const [en, setEn] = useState('');
   const [zh, setZh] = useState('');
+  const [price, setPrice] = useState('');
+  const [bad, setBad] = useState(false);
 
   function submit() {
-    const label = en.trim();
+    // Commas separate modifiers on saved orders and tickets, so keep them
+    // out of names.
+    const label = en.replace(/,/g, ' ').trim();
     if (!label) return;
-    onAdd({ label, label_zh: zh.trim() });
+    const p = parsePriceInput(price);
+    if (p !== undefined && Number.isNaN(p)) {
+      setBad(true);
+      return;
+    }
+    onAdd({ label, label_zh: zh.replace(/,/g, ' ').trim(), ...(p ? { price: p } : {}) });
     setEn('');
     setZh('');
+    setPrice('');
+    setBad(false);
   }
 
+  const inputCls =
+    'min-w-0 w-full px-3 py-2 border border-[var(--ink-200)] rounded-lg text-sm focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)]';
+
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2 min-w-0">
-      <input
-        value={en}
-        onChange={(e) => setEn(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), submit())}
-        placeholder="English"
-        className="min-w-0 w-full px-3 py-2 border border-[var(--ink-200)] rounded-lg text-sm focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)]"
-      />
-      <input
-        value={zh}
-        onChange={(e) => setZh(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), submit())}
-        placeholder="Chinese (optional)"
-        className="min-w-0 w-full px-3 py-2 border border-[var(--ink-200)] rounded-lg text-sm focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)]"
-      />
-      <button
-        type="button"
-        onClick={submit}
-        disabled={!en.trim()}
-        className="px-4 py-2 rounded-lg text-white font-bold text-sm disabled:opacity-40"
-        style={{ background: 'linear-gradient(135deg, var(--brand-600), var(--brand-800))' }}
-      >
-        Add
-      </button>
+    <div className="min-w-0">
+      <div className="grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_6.5rem_auto] gap-2 min-w-0">
+        <input
+          value={en}
+          onChange={(e) => setEn(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), submit())}
+          placeholder="English"
+          className={inputCls}
+        />
+        <input
+          value={zh}
+          onChange={(e) => setZh(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), submit())}
+          placeholder="Chinese (optional)"
+          className={inputCls}
+        />
+        <input
+          value={price}
+          onChange={(e) => {
+            setPrice(e.target.value);
+            setBad(false);
+          }}
+          onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), submit())}
+          inputMode="decimal"
+          placeholder="+RM 0.00"
+          aria-label="Add-on price (RM)"
+          className={`${inputCls} font-mono ${bad ? 'border-[var(--brand-600)]' : ''}`}
+        />
+        <button
+          type="button"
+          onClick={submit}
+          disabled={!en.trim()}
+          className="px-4 py-2 rounded-lg text-white font-bold text-sm disabled:opacity-40"
+          style={{ background: 'linear-gradient(135deg, var(--brand-600), var(--brand-800))' }}
+        >
+          Add
+        </button>
+      </div>
+      <p className={`text-xs mt-1.5 ${bad ? 'text-[var(--brand-700)] font-semibold' : 'text-[var(--ink-400)]'}`}>
+        {bad
+          ? 'Price must be a number like 1 or 1.50.'
+          : 'Price is optional. Leave it blank for a free modifier like "No pork".'}
+      </p>
     </div>
   );
 }

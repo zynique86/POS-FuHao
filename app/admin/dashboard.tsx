@@ -4,6 +4,7 @@
 // Fetches on mount, then re-fetches whenever orders / order_items /
 // payments change via Supabase Realtime so numbers pulse in real time.
 
+import { isTakeaway, orderLabel } from '@/lib/order-type';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import {
@@ -21,7 +22,10 @@ function isLiveRevenue(o: { status: string }): boolean {
 
 type OrderRow = {
   id: number;
-  table_number: number;
+  table_number: number | null;
+  order_type?: 'dine_in' | 'takeaway';
+  takeaway_no?: number | null;
+  customer_name?: string | null;
   total: number;
   subtotal: number | null;
   payment_method: string | null;
@@ -441,11 +445,11 @@ export default function Dashboard() {
                                ? 'linear-gradient(135deg, var(--brand-500), var(--brand-700))'
                                : 'linear-gradient(135deg, var(--gold-400), var(--gold-600))',
                            }}>
-                        {o.table_number}
+                        {isTakeaway(o) ? '🥡' : o.table_number}
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-semibold text-[var(--ink-900)]">
-                          Table {o.table_number}
+                          {orderLabel(o)}
                           <span className="ml-2 text-[10px] text-[var(--ink-400)] font-mono">#{o.id}</span>
                         </p>
                         <p className={`text-xs ${isOld ? 'text-[var(--brand-700)] font-semibold' : 'text-[var(--ink-500)]'}`}>
