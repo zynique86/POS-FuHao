@@ -543,6 +543,7 @@ async function handleRestock(job, station) {
       name,
       nameZh: p.item_name_zh,
       qty: p.qty_wanted,
+      unit: p.unit,
       note: p.note,
       by: p.by,
     },

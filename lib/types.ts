@@ -254,15 +254,33 @@ export type RestockRequest = {
   id: number;
   // Daily restock number (migrations/order_numbers.sql), shown as R-003.
   restock_no?: number | null;
-  menu_item_id: number;
+  // Null for restock-only entries (not on the sales menu).
+  menu_item_id: number | null;
+  // Entry in the editable restock list (migrations/restock_items.sql).
+  // Missing / null on requests made before that migration.
+  restock_item_id?: number | null;
   item_name_snapshot: string;
   item_name_zh_snapshot: string | null;
+  unit_snapshot?: string | null;
   qty_wanted: number | null;
   note: string | null;
   requested_at: string;
   requested_by: string | null;
   fulfilled_at: string | null;
   fulfilled_by: string | null;
+};
+
+// One entry in the editable restock list (Admin > Restock list).
+export type RestockItem = {
+  id: number;
+  name_en: string;
+  name_zh: string | null;
+  unit: string | null;           // e.g. "baskets", "trays"
+  menu_item_id: number | null;   // linked menu item (for its photo), or null
+  position: number;
+  archived_at: string | null;
+  archived_by: string | null;
+  created_at: string;
 };
 
 // -------------------------------------------------------------------------

@@ -24,7 +24,7 @@ function build(data) {
     now = new Date(),
   } = data || {};
 
-  const { id, code, name = '', nameZh, qty, note, by } = request;
+  const { id, code, name = '', nameZh, qty, unit, note, by } = request;
 
   const out = [];
 
@@ -39,7 +39,10 @@ function build(data) {
   out.push({ feed: 1 });
 
   // --- Item ------------------------------------------------------------------
-  const header = `[${qty != null ? qty : '?'}] ${String(name).toUpperCase()}`;
+  // "[5 TRAYS] HAR GOW" when the request has a unit (editable restock
+  // list); "[5] HAR GOW" for older requests.
+  const qtyText = qty != null ? (hasText(unit) ? `${qty} ${String(unit).trim()}` : String(qty)) : '?';
+  const header = `[${qtyText.toUpperCase()}] ${String(name).toUpperCase()}`;
   const wrapped = wrap(header, WIDTH);
   out.push({ text: wrapped[0], bold: true });
   for (const l of wrapped.slice(1)) out.push({ text: '    ' + l, bold: true });

@@ -2,10 +2,10 @@
 
 // Dedicated restock page — front-counter view.
 //
-// Restock is ONLY for front-counter food (dim sum, buns, rice, roasted, etc.).
-// Noodles & Fried are made to order, and Drinks are stocked by the bar — neither
-// goes through this flow — so this page only lists Counter Food items.  Tapping
-// one requests a fresh batch; the slip always prints at the kitchen.
+// The cards come from the restock list admins edit in Admin > Restock list
+// (migrations/restock_items.sql).  Before that migration runs, the page
+// falls back to the old fixed list: available Front Kitchen menu items.
+// Tapping one requests a fresh batch; the slip always prints at the kitchen.
 
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
@@ -13,17 +13,26 @@ import {
   requestRestock,
   listPendingRestock,
   cancelRestock,
+  fetchRestockItems,
+  buildRestockEntries,
+  requestEntryKey,
+  unitLabel,
+  type RestockEntry,
 } from '@/lib/restock';
-import { stationForCategory, type MenuItem, type RestockRequest } from '@/lib/types';
+import type { MenuItem, RestockItem, RestockRequest } from '@/lib/types';
+import { getCurrentUser } from '@/lib/roles';
 import { useMenuCategories } from '@/lib/categories';
 import { restockCode } from '@/lib/order-type';
 import { ADMIN_MAIN } from '@/lib/admin-layout';
 
 export default function RestockPage() {
   const [items, setItems] = useState<MenuItem[]>([]);
+  // null = restock list not set up yet (menu fallback).
+  const [list, setList] = useState<RestockItem[] | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [pending, setPending] = useState<RestockRequest[]>([]);
   const [loading, setLoading] = useState(true);
-  const [restockFor, setRestockFor] = useState<MenuItem | null>(null);
+  const [restockFor, setRestockFor] = useState<RestockEntry | null>(null);
   const [nowTick, setNowTick] = useState<number>(0);
   // Live category → printer list; re-filter when an admin changes it.
   const categories = useMenuCategories();
@@ -43,40 +52,46 @@ export default function RestockPage() {
       .order('id');
     setItems((data ?? []) as MenuItem[]);
   }
+  async function loadList() {
+    try {
+      setList(await fetchRestockItems());
+    } catch {
+      // Keep the last list on a network blip.
+    }
+  }
   async function loadPending() {
     setPending(await listPendingRestock());
   }
 
   useEffect(() => {
     async function boot() {
-      await Promise.all([loadItems(), loadPending()]);
+      await Promise.all([loadItems(), loadList(), loadPending()]);
       setLoading(false);
     }
     boot();
+    getCurrentUser().then((u) => setIsAdmin(u.role === 'admin'));
     const channel = supabase
       .channel('restock-page')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'restock_requests' }, () => loadPending())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_items' }, () => loadItems())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'restock_items' }, () => loadList())
       .subscribe();
     return () => {
       supabase.removeChannel(channel);
     };
   }, []);
 
-  const pendingByItemId = useMemo(() => {
-    const m = new Map<number, RestockRequest>();
-    pending.forEach((r) => m.set(r.menu_item_id, r));
+  const usingList = list !== null;
+  const pendingByKey = useMemo(() => {
+    const m = new Map<string, RestockRequest>();
+    pending.forEach((r) => m.set(requestEntryKey(r, usingList), r));
     return m;
-  }, [pending]);
+  }, [pending, usingList]);
 
-  // Counter food only — everything except Noodles & Fried (kitchen) and Drinks (bar).
-  const counterItems = useMemo(
-    () =>
-      items.filter(
-        (i) => !i.archived_at && i.is_available !== false && stationForCategory(i.category) === 'cashier'
-      ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- categories updates the routing stationForCategory reads
-    [items, categories]
+  const entries = useMemo(
+    () => buildRestockEntries(list, items),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- categories updates the routing the menu fallback reads
+    [list, items, categories]
   );
 
   async function cancel(id: number) {
@@ -102,8 +117,16 @@ export default function RestockPage() {
           <h1 className="text-2xl md:text-4xl font-bold text-[var(--ink-900)]">
             Restock
           </h1>
-          <span className="text-xs text-[var(--ink-400)]">
-            {counterItems.length} counter item{counterItems.length === 1 ? '' : 's'}
+          <span className="flex items-center gap-3 text-xs text-[var(--ink-400)]">
+            {entries.length} item{entries.length === 1 ? '' : 's'}
+            {isAdmin && (
+              <a
+                href="/admin/restock-items"
+                className="px-3 py-2 rounded-lg bg-white border border-[var(--ink-200)] hover:bg-[var(--cream-100)] text-[var(--ink-800)] font-bold"
+              >
+                ✎ Edit list
+              </a>
+            )}
           </span>
         </div>
         <p className="text-sm text-[var(--ink-500)] mt-1">
@@ -148,7 +171,7 @@ export default function RestockPage() {
                       <p className="text-sm text-[var(--ink-600)] truncate">{r.item_name_zh_snapshot}</p>
                     )}
                     <p className="text-xs text-[var(--warn-500)] font-semibold mt-1">
-                      {r.qty_wanted ? `${r.qty_wanted} baskets · ` : ''}
+                      {r.qty_wanted ? `${r.qty_wanted} ${unitLabel(r.unit_snapshot)} · ` : ''}
                       {ageOf(r.requested_at)}
                     </p>
                     {r.note && (
@@ -172,31 +195,32 @@ export default function RestockPage() {
 
       {loading && <p className="text-[var(--ink-500)]">Loading menu…</p>}
 
-      {!loading && counterItems.length === 0 && (
+      {!loading && entries.length === 0 && (
         <div className="text-center py-16 md:py-20">
           <div className="text-5xl md:text-6xl mb-3 opacity-40">🥟</div>
-          <p className="text-lg text-[var(--ink-700)] font-semibold">No counter food yet</p>
+          <p className="text-lg text-[var(--ink-700)] font-semibold">Nothing on the restock list yet</p>
           <p className="text-sm text-[var(--ink-500)] mt-1">
-            Add front-counter food (dim sum, buns, rice…) under Admin → Menu.
+            {usingList
+              ? 'An admin can add items under Admin → Restock list.'
+              : 'Add front-counter food (dim sum, buns, rice…) under Admin → Menu.'}
           </p>
         </div>
       )}
 
       {/* Items — responsive grid of big tap targets */}
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-2.5 md:gap-3">
-        {counterItems.map((item) => (
-          <ItemCard
-            key={item.id}
-            item={item}
-            pending={pendingByItemId.get(item.id) ?? null}
-            ageLabel={
-              pendingByItemId.get(item.id)
-                ? ageOf(pendingByItemId.get(item.id)!.requested_at)
-                : ''
-            }
-            onRequest={() => setRestockFor(item)}
-          />
-        ))}
+        {entries.map((entry) => {
+          const p = pendingByKey.get(entry.key) ?? null;
+          return (
+            <ItemCard
+              key={entry.key}
+              item={entry}
+              pending={p}
+              ageLabel={p ? ageOf(p.requested_at) : ''}
+              onRequest={() => setRestockFor(entry)}
+            />
+          );
+        })}
       </div>
 
       {restockFor && (
@@ -218,7 +242,7 @@ function ItemCard({
   ageLabel,
   onRequest,
 }: {
-  item: MenuItem;
+  item: RestockEntry;
   pending: RestockRequest | null;
   ageLabel: string;
   onRequest: () => void;
@@ -290,7 +314,7 @@ function RestockModal({
   onCancel,
   onDone,
 }: {
-  item: MenuItem;
+  item: RestockEntry;
   onCancel: () => void;
   onDone: () => void;
 }) {
@@ -341,14 +365,14 @@ function RestockModal({
         </div>
 
         <label className="block text-xs uppercase tracking-widest text-[var(--ink-500)] mb-1.5 font-semibold">
-          Quantity wanted (optional)
+          {`Quantity wanted, in ${unitLabel(item.unit)} (optional)`}
         </label>
         <input
           type="number"
           inputMode="numeric"
           value={qty}
           onChange={(e) => setQty(e.target.value)}
-          placeholder="e.g. 5 baskets"
+          placeholder={`e.g. 5 ${unitLabel(item.unit)}`}
           className="w-full px-4 py-3 border border-[var(--ink-200)] rounded-xl mb-3 font-mono focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)]"
           autoFocus
         />

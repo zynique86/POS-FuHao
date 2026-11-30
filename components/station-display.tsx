@@ -126,7 +126,9 @@ export default function StationDisplay({
       const all = await listPendingRestock();
       setRestocks(
         all.filter((r) => {
-          const st = menuStationById.get(r.menu_item_id) ?? 'kitchen';
+          // Restock-only entries (no menu item) belong to the back kitchen,
+          // where every restock slip prints.
+          const st = (r.menu_item_id != null ? menuStationById.get(r.menu_item_id) : undefined) ?? 'kitchen';
           return st === station;
         })
       );
@@ -269,7 +271,7 @@ export default function StationDisplay({
                           </p>
                         )}
                         <p className="text-xs text-white/60 mt-1">
-                          {r.qty_wanted ? `${r.qty_wanted} · ` : ''}
+                          {r.qty_wanted ? `${r.qty_wanted}${r.unit_snapshot ? ` ${r.unit_snapshot}` : ''} · ` : ''}
                           {mins < 1 ? 'just now' : mins === 1 ? '1 min ago' : `${mins} min ago`}
                         </p>
                         {r.note && (
