@@ -181,6 +181,9 @@ export type ShopSettings = {
   wifi_password?: string | null;
   receipt_thank_you?: string | null;
   receipt_come_again?: string | null;
+  // Public URL of the shop's static payment QR image (TNG eWallet / DuitNow
+  // National QR), uploaded in Admin > Settings. Blank = none uploaded.
+  payment_qr_url?: string | null;
   // RM added to each drink packed to take away (cup / bag).  0 = no charge.
   // Column added by migrations/takeaway.sql.
   takeaway_drink_fee?: number;
