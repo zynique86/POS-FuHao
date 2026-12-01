@@ -31,6 +31,16 @@ export function addonTag(m: Pick<ItemModifier, 'price'>): string {
   return p > 0 ? `+RM${p.toFixed(2)}` : '';
 }
 
+// What a modifier does, so the POS can colour it: 'remove' for "No pork",
+// 'add' for "+Prawn" or any priced add-on, 'other' for choices like "Braised".
+export type ModifierKind = 'remove' | 'add' | 'other';
+export function modifierKind(m: ItemModifier): ModifierKind {
+  const label = m.label.trim();
+  if (/^no\b/i.test(label)) return 'remove';
+  if (label.startsWith('+') || /^add\b/i.test(label) || addonPrice(m) > 0) return 'add';
+  return 'other';
+}
+
 // Text saved in order_items.options for one chosen modifier.
 export function modifierOptionText(m: ItemModifier): string {
   const tag = addonTag(m);
