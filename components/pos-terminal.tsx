@@ -1313,6 +1313,14 @@ const MOD_LOOK: Record<ModifierKind, { idle: string; active: string; tag: string
   },
 };
 
+// Group headings on the item popup, shown when an item has more than one kind.
+const MOD_GROUP_ORDER: ModifierKind[] = ['other', 'remove', 'add'];
+const MOD_GROUP_TITLE: Record<ModifierKind, string> = {
+  other: 'Options',
+  remove: 'No',
+  add: 'Add-ons',
+};
+
 function ItemOptionsModal({
   item,
   allowTakeaway,
@@ -1349,6 +1357,13 @@ function ItemOptionsModal({
   const mods = Array.isArray(item.options_available) ? item.options_available : [];
   // Picked modifiers in menu order, so the saved text is stable.
   const chosen = mods.filter((_, idx) => selected.has(idx));
+  // Chips grouped on screen: options (Dry Fried, Braised) first, then "No ...",
+  // then add-ons.  Each keeps its index in options_available, so the saved
+  // text order doesn't change.
+  const modGroups = MOD_GROUP_ORDER.map((kind) => ({
+    kind,
+    items: mods.map((o, idx) => ({ o, idx })).filter(({ o }) => modifierKind(o) === kind),
+  })).filter((g) => g.items.length > 0);
   const addonTotal = chosen.reduce((s, m) => s + addonPrice(m), 0);
   // Shared plate ("cook as pax"): one plate for `pax` people, each paying
   // base − share discount.  pax 1 = a normal plate at full price.
@@ -1492,16 +1507,16 @@ function ItemOptionsModal({
         </>
       )}
 
-      {mods.length > 0 && (
-        <>
+      {modGroups.map((g) => (
+        <div key={g.kind}>
           <p className="block text-xs uppercase tracking-widest text-[var(--ink-500)] mb-2 font-semibold">
-            Modifiers
+            {modGroups.length > 1 ? MOD_GROUP_TITLE[g.kind] : 'Modifiers'}
           </p>
           <div className="flex flex-wrap gap-2 mb-4">
-            {mods.map((o, idx) => {
+            {g.items.map(({ o, idx }) => {
               const active = selected.has(idx);
               const tag = addonTag(o);
-              const look = MOD_LOOK[modifierKind(o)];
+              const look = MOD_LOOK[g.kind];
               return (
                 <button
                   key={`${o.label}-${idx}`}
@@ -1521,8 +1536,8 @@ function ItemOptionsModal({
               );
             })}
           </div>
-        </>
-      )}
+        </div>
+      ))}
 
       {allowTakeaway && (
         <button
