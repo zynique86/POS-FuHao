@@ -16,6 +16,7 @@ import { supabase } from './supabase';
 import {
   MENU_CATEGORIES,
   setLiveCategoryStations,
+  setLivePackagingFeeCategories,
   stationForCategory,
   type PrintStation,
 } from './types';
@@ -28,6 +29,7 @@ export type MenuCategory = {
   emoji: string | null;
   station: PrintStation;
   position: number;
+  packaging_fee: boolean; // packed items pay the take away packaging fee
 };
 
 export const DEFAULT_CATEGORIES: MenuCategory[] = MENU_CATEGORIES.map((c, i) => ({
@@ -37,6 +39,7 @@ export const DEFAULT_CATEGORIES: MenuCategory[] = MENU_CATEGORIES.map((c, i) => 
   emoji: c.emoji,
   station: stationForCategory(c.key),
   position: (i + 1) * 10,
+  packaging_fee: c.key.toLowerCase() === 'drinks',
 }));
 
 let cache: MenuCategory[] | null = null;
@@ -54,6 +57,7 @@ function publish(list: MenuCategory[]) {
   }
   stationById = byId;
   setLiveCategoryStations(map);
+  setLivePackagingFeeCategories(new Set(list.filter((c) => c.packaging_fee).map((c) => c.key)));
   listeners.forEach((fn) => fn(list));
 }
 
@@ -82,6 +86,8 @@ export async function loadCategories(force = false): Promise<MenuCategory[]> {
       emoji: (r.emoji as string | null) ?? null,
       station: r.station as PrintStation,
       position: Number(r.position) || 0,
+      // Before migrations/packaging_fee.sql: Bar categories paid the fee.
+      packaging_fee: r.packaging_fee == null ? r.station === 'bar' : Boolean(r.packaging_fee),
     }));
     publish(list);
     return list;

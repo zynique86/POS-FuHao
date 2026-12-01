@@ -245,7 +245,7 @@ export default function AdminSettingsPage() {
                 className="w-full px-4 py-3 border border-[var(--ink-200)] rounded-xl font-mono focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)]"
               />
               <span className="text-xs text-[var(--ink-400)]">
-                Added to every drink packed to take away (cup / bag). 0 = no charge. Take away orders never pay service charge.
+                Added to every packed item in a category with &ldquo;Take away packaging fee&rdquo; ticked (Admin &gt; Menu &gt; Categories &amp; printers). 0 = no charge. Take away orders never pay service charge.
               </span>
             </Field>
           )}

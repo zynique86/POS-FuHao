@@ -377,7 +377,8 @@ export default function POSTerminal({
   const existingSub = existing
     ? sumLines(existing.lines.map((l) => ({ qty: l.qty, price: l.price })))
     : 0;
-  // Packaging charge for packed drinks (Admin > Settings), per drink.
+  // Take away packaging charge (Admin > Settings) per packed item, for
+  // categories ticked in Admin > Menu > Categories & printers.
   const packed = (l: CartLine) => mode === 'takeaway' || !!l.takeaway;
   const feeOf = (l: CartLine) => takeawayFeeFor(l.item.category, packed(l), settings);
   const lineUnit = (l: CartLine) => Math.round((l.unitPrice + feeOf(l)) * 100) / 100;

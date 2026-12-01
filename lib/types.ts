@@ -95,6 +95,21 @@ export function setLiveCategoryStations(map: Record<string, PrintStation> | null
   liveCategoryStation = map;
 }
 
+// Categories whose packed items pay the take away packaging fee
+// (category_station_routing.packaging_fee, ticked per category in Admin >
+// Menu > Categories & printers).  Filled by lib/categories.ts.  Until it
+// loads, only the built-in Drinks category charges.
+let livePackagingFee: Set<string> | null = null;
+export function setLivePackagingFeeCategories(keys: Set<string> | null) {
+  livePackagingFee = keys;
+}
+
+export function chargesPackagingFee(category: string | null | undefined): boolean {
+  const c = (category || '').trim().toLowerCase();
+  if (livePackagingFee) return livePackagingFee.has(c);
+  return c === 'drinks';
+}
+
 export function stationForCategory(
   category: string | null | undefined
 ): PrintStation {
