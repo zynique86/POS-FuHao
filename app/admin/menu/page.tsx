@@ -46,6 +46,7 @@ type Draft = {
   image_url: string;
   options_available: ItemModifier[];
   portion_sizes: SizeDraft[]; // empty = one price, no size choice
+  sold_by_piece: boolean; // POS counter picks pieces; add-ons once per bowl
   category: string;
   is_available: boolean;
   temporarily_disabled: boolean;
@@ -60,6 +61,7 @@ const EMPTY: Draft = {
   image_url: '',
   options_available: [],
   portion_sizes: [],
+  sold_by_piece: false,
   category: 'Dim Sum',
   is_available: true,
   temporarily_disabled: false,
@@ -80,6 +82,8 @@ export default function AdminMenuPage() {
   const hasPositionColumn = items.some((i) => 'position' in i);
   // True once migrations/portion_sizes.sql has added menu_items.portion_sizes.
   const hasSizesColumn = items.some((i) => 'portion_sizes' in i);
+  // True once migrations/sold_by_piece.sql has added menu_items.sold_by_piece.
+  const hasPieceColumn = items.some((i) => 'sold_by_piece' in i);
   // Reorder mode: the category being reordered and its items, top to bottom.
   const [reorder, setReorder] = useState<{ category: string; list: MenuItem[] } | null>(null);
   const [savingOrder, setSavingOrder] = useState(false);
@@ -165,6 +169,7 @@ export default function AdminMenuPage() {
       image_url: item.image_url ?? '',
       options_available: Array.isArray(item.options_available) ? item.options_available : [],
       portion_sizes: portionSizes(item).map((sz) => ({ label: sz.label, label_zh: sz.label_zh, price: sz.price.toFixed(2) })),
+      sold_by_piece: item.sold_by_piece === true,
       category: item.category || 'Other',
       is_available: item.is_available !== false,
       temporarily_disabled: item.temporarily_disabled === true,
@@ -199,6 +204,12 @@ export default function AdminMenuPage() {
     }
     if (sizes.length > 0 && Number(draft.share_discount) > 0) {
       return setErr('An item with portion sizes can\'t also be a shared plate. Clear the shared-plate discount.');
+    }
+    if (draft.sold_by_piece && sizes.length > 0) {
+      return setErr('An item sold by the piece can\'t also have portion sizes. Clear one of them.');
+    }
+    if (draft.sold_by_piece && Number(draft.share_discount) > 0) {
+      return setErr('An item sold by the piece can\'t also be a shared plate. Clear the shared-plate discount.');
     }
     // With sizes, the item's base price follows the first size so lists and
     // reports that show one price stay sensible.
@@ -237,6 +248,8 @@ export default function AdminMenuPage() {
       ...(hasShareColumn ? { share_discount: Math.round(shareNum * 100) / 100 } : {}),
       // Only sent once migrations/portion_sizes.sql has added the column.
       ...(hasSizesColumn ? { portion_sizes: sizes } : {}),
+      // Only sent once migrations/sold_by_piece.sql has added the column.
+      ...(hasPieceColumn ? { sold_by_piece: draft.sold_by_piece } : {}),
       image_url: draft.image_url.trim() || null,
       options_available: mods,
       category: draft.category.trim() || 'Other',
@@ -730,6 +743,24 @@ export default function AdminMenuPage() {
               enabled={hasSizesColumn}
               onChange={(rows) => setDraft({ ...draft, portion_sizes: rows })}
             />
+
+            <label className={`flex items-start gap-3 p-3 rounded-xl border border-[var(--ink-200)] ${hasPieceColumn ? 'cursor-pointer' : 'opacity-60'}`}>
+              <input
+                type="checkbox"
+                checked={draft.sold_by_piece}
+                disabled={!hasPieceColumn}
+                onChange={(e) => setDraft({ ...draft, sold_by_piece: e.target.checked })}
+                className="mt-1 w-5 h-5"
+              />
+              <span>
+                <span className="block font-semibold text-sm text-[var(--ink-800)]">Sold by the piece</span>
+                <span className="block text-xs text-[var(--ink-400)]">
+                  {hasPieceColumn
+                    ? `On the POS the counter picks pieces for one bowl, and add-ons are charged once. E.g. 4 pcs × RM ${(Number(draft.price) || 0).toFixed(2)} + RM 1.00 add-on = RM ${((Number(draft.price) || 0) * 4 + 1).toFixed(2)}.`
+                    : 'Needs the sold_by_piece database update before it can be used.'}
+                </span>
+              </span>
+            </label>
 
             <Field label="Shared plate: discount per pax (RM)">
               <input

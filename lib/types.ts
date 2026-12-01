@@ -44,6 +44,10 @@ export type MenuItem = {
   // Portion sizes with their own fixed prices.  Empty / missing = the item
   // has one price as before.  Column added by migrations/portion_sizes.sql.
   portion_sizes?: PortionSize[] | null;
+  // Sold by the piece (e.g. Shui jiao RM1 each): on the POS the counter picks
+  // PIECES for one bowl, and add-ons are charged once per bowl, not per
+  // piece.  Column added by migrations/sold_by_piece.sql.
+  sold_by_piece?: boolean;
   // Archived items are hidden everywhere but keep their sales history.
   // An item that was ever sold can't be deleted (migrations/data_foundations.sql).
   archived_at?: string | null;

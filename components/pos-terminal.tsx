@@ -24,6 +24,8 @@ import {
   portionSizes, sizeName, sizeOptionText, sizePriceRange,
   modifierKind,
   type ModifierKind,
+  piecePrice,
+  piecesOptionText,
 } from '@/lib/modifiers';
 import { orderCode, pricingSettingsFor, takeawayFeeFor, TAKEAWAY_TAG } from '@/lib/order-type';
 
@@ -1354,8 +1356,16 @@ function ItemOptionsModal({
   const [pax, setPax] = useState(1);
   const sharing = discount > 0 && pax > 1;
   const perPax = Math.round(((Math.max(0, basePrice - discount)) + (ADDONS_PER_PAX ? addonTotal : 0)) * 100) / 100;
-  // Unit price for ONE plate = base + add-ons, or the shared-plate total.
-  const unitPrice = platePrice(basePrice, addonTotal, discount > 0 ? pax : 1, discount);
+  // Sold by piece (Shui jiao): the counter below picks PIECES for one bowl,
+  // and add-ons count once per bowl.  Not combined with sizes or sharing.
+  const byPiece = item.sold_by_piece === true && !hasSizes && discount <= 0;
+  // Unit price for ONE plate = base + add-ons, or the shared-plate total,
+  // or (by piece) pieces × base + add-ons for the whole bowl.
+  const unitPrice = byPiece
+    ? piecePrice(basePrice, qty, addonTotal)
+    : platePrice(basePrice, addonTotal, discount > 0 ? pax : 1, discount);
+  // How many order lines' worth go in the cart: a by-piece bowl is one line.
+  const lineQty = byPiece ? 1 : qty;
 
   function toggle(idx: number) {
     setSelected((prev) => {
@@ -1372,10 +1382,11 @@ function ItemOptionsModal({
     const line: CartLine = {
       key: `${item.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       item,
-      qty,
+      qty: lineQty,
       unitPrice,
       options: [
-        // Portion size / shared plate first so the kitchen sees it straight away.
+        // Portion size / shared plate / pieces first so the kitchen sees it straight away.
+        ...(byPiece ? [piecesOptionText(qty)] : []),
         ...(size ? [sizeOptionText(size)] : []),
         ...(sharing ? [shareOptionText(pax, perPax)] : []),
         ...(tempLabel ? [tempLabel] : []),
@@ -1541,7 +1552,7 @@ function ItemOptionsModal({
 
       <div className="flex items-center gap-3 mb-4 bg-[var(--cream-100)] rounded-xl p-2">
         <span className="text-xs uppercase tracking-widest text-[var(--ink-500)] font-semibold pl-2">
-          {sharing ? 'Plates' : 'Quantity'}
+          {byPiece ? 'Pieces' : sharing ? 'Plates' : 'Quantity'}
         </span>
         <button
           onClick={() => setQty(Math.max(1, qty - 1))}
@@ -1558,7 +1569,17 @@ function ItemOptionsModal({
         </button>
       </div>
 
-      {sharing ? (
+      {byPiece ? (
+        <div className="mb-3 px-3 py-2 rounded-xl bg-[var(--cream-100)] text-sm text-[var(--ink-700)] flex justify-between gap-2">
+          <span>
+            {qty} pcs × RM {basePrice.toFixed(2)}
+            {addonTotal > 0 && ` + add-ons RM ${addonTotal.toFixed(2)}`}
+          </span>
+          <span className="font-mono font-bold text-[var(--brand-700)]">
+            RM {unitPrice.toFixed(2)} / bowl
+          </span>
+        </div>
+      ) : sharing ? (
         <div className="mb-3 px-3 py-2 rounded-xl bg-[var(--cream-100)] text-sm text-[var(--ink-700)] flex justify-between gap-2">
           <span>
             1 plate for {pax} pax · RM {perPax.toFixed(2)} × {pax}
@@ -1584,7 +1605,7 @@ function ItemOptionsModal({
         <PrimaryBtn onClick={submit} disabled={needsSize}>
           {needsSize
             ? 'Pick a size'
-            : `Add ${qty > 1 ? `${qty}× ` : ''}· RM ${(unitPrice * qty).toFixed(2)}`}
+            : `Add ${lineQty > 1 ? `${lineQty}× ` : ''}· RM ${(unitPrice * lineQty).toFixed(2)}`}
         </PrimaryBtn>
       </div>
     </ModalShell>
