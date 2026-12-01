@@ -41,6 +41,44 @@ export function modifierKind(m: ItemModifier): ModifierKind {
   return 'other';
 }
 
+// The admin-typed group name of a modifier, or '' for automatic grouping.
+export function modifierGroupName(m: ItemModifier): string {
+  return typeof m.group === 'string' ? m.group.replace(/,/g, ' ').trim() : '';
+}
+
+// Chips grouped for the POS popup.  Automatic groups keep a fixed place:
+// Options first, then the admin's own groups (in the order they first appear
+// in the list), then No, then Add-ons.  Each chip keeps its index in
+// options_available, so picking and the saved text order don't change.
+export type ModifierGroup = {
+  key: string;
+  title: string;
+  custom: boolean;
+  kind: ModifierKind;
+  items: { o: ItemModifier; idx: number }[];
+};
+const AUTO_TITLE: Record<ModifierKind, string> = { other: 'Options', remove: 'No', add: 'Add-ons' };
+const AUTO_RANK: Record<ModifierKind, number> = { other: 0, remove: 2, add: 3 };
+export function groupModifiers(mods: ItemModifier[]): ModifierGroup[] {
+  const groups = new Map<string, ModifierGroup & { rank: number; first: number }>();
+  mods.forEach((o, idx) => {
+    const name = modifierGroupName(o);
+    const kind = modifierKind(o);
+    const key = name ? `g:${name.toLowerCase()}` : `auto:${kind}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = name
+        ? { key, title: name, custom: true, kind, items: [], rank: 1, first: idx }
+        : { key, title: AUTO_TITLE[kind], custom: false, kind, items: [], rank: AUTO_RANK[kind], first: idx };
+      groups.set(key, g);
+    }
+    g.items.push({ o, idx });
+  });
+  return [...groups.values()]
+    .sort((a, b) => a.rank - b.rank || a.first - b.first)
+    .map(({ rank: _r, first: _f, ...g }) => { void _r; void _f; return g; });
+}
+
 // Text saved in order_items.options for one chosen modifier.
 export function modifierOptionText(m: ItemModifier): string {
   const tag = addonTag(m);

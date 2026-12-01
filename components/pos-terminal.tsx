@@ -23,6 +23,7 @@ import {
   platePrice, shareDiscount, shareOptionText, ADDONS_PER_PAX,
   portionSizes, sizeName, sizeOptionText, sizePriceRange,
   modifierKind,
+  groupModifiers,
   type ModifierKind,
   piecePrice,
   piecesOptionText,
@@ -1370,12 +1371,11 @@ const MOD_LOOK: Record<ModifierKind, { idle: string; active: string; tag: string
   },
 };
 
-// Group headings on the item popup, shown when an item has more than one kind.
-const MOD_GROUP_ORDER: ModifierKind[] = ['other', 'remove', 'add'];
-const MOD_GROUP_TITLE: Record<ModifierKind, string> = {
-  other: 'Options',
-  remove: 'No',
-  add: 'Add-ons',
+// Colour for chips in a group the admin named (e.g. "Noodle 面类").
+const CUSTOM_GROUP_LOOK = {
+  idle: 'bg-[#FFF7E0] text-[var(--gold-600)] border-[var(--gold-300)] hover:border-[var(--gold-500)]',
+  active: 'linear-gradient(135deg, var(--gold-400), var(--gold-600))',
+  tag: 'text-[var(--gold-600)]',
 };
 
 function ItemOptionsModal({
@@ -1414,13 +1414,9 @@ function ItemOptionsModal({
   const mods = Array.isArray(item.options_available) ? item.options_available : [];
   // Picked modifiers in menu order, so the saved text is stable.
   const chosen = mods.filter((_, idx) => selected.has(idx));
-  // Chips grouped on screen: options (Dry Fried, Braised) first, then "No ...",
-  // then add-ons.  Each keeps its index in options_available, so the saved
-  // text order doesn't change.
-  const modGroups = MOD_GROUP_ORDER.map((kind) => ({
-    kind,
-    items: mods.map((o, idx) => ({ o, idx })).filter(({ o }) => modifierKind(o) === kind),
-  })).filter((g) => g.items.length > 0);
+  // Chips grouped on screen (see groupModifiers): Options, the admin's own
+  // groups, No, Add-ons.
+  const modGroups = groupModifiers(mods);
   const addonTotal = chosen.reduce((s, m) => s + addonPrice(m), 0);
   // Shared plate ("cook as pax"): one plate for `pax` people, each paying
   // base − share discount.  pax 1 = a normal plate at full price.
@@ -1565,15 +1561,15 @@ function ItemOptionsModal({
       )}
 
       {modGroups.map((g) => (
-        <div key={g.kind}>
+        <div key={g.key}>
           <p className="block text-xs uppercase tracking-widest text-[var(--ink-500)] mb-2 font-semibold">
-            {modGroups.length > 1 ? MOD_GROUP_TITLE[g.kind] : 'Modifiers'}
+            {modGroups.length > 1 || g.custom ? g.title : 'Modifiers'}
           </p>
           <div className="flex flex-wrap gap-2 mb-4">
             {g.items.map(({ o, idx }) => {
               const active = selected.has(idx);
               const tag = addonTag(o);
-              const look = MOD_LOOK[g.kind];
+              const look = g.custom ? CUSTOM_GROUP_LOOK : MOD_LOOK[modifierKind(o)];
               return (
                 <button
                   key={`${o.label}-${idx}`}

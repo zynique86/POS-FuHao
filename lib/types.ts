@@ -10,6 +10,9 @@ export type ItemModifier = {
   // Add-on price in RM added to the item's price when this modifier is
   // picked (e.g. "Add prawn" +1.00).  Missing or 0 = free modifier.
   price?: number;
+  // Heading this modifier is shown under on the POS popup, typed by the admin
+  // (e.g. "Noodle 面类").  Missing/blank = automatic: Options, No or Add-ons.
+  group?: string;
 };
 
 // A fixed-price portion size, e.g. "2 people" 2人份 RM13.00.  When an item

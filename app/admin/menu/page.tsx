@@ -15,7 +15,7 @@ import {
   type MenuCategory,
 } from '@/lib/categories';
 import { ADMIN_MAIN } from '@/lib/admin-layout';
-import { addonPrice, addonTag, portionSizes, sizePriceRange } from '@/lib/modifiers';
+import { addonPrice, addonTag, modifierGroupName, portionSizes, sizePriceRange } from '@/lib/modifiers';
 
 // Display metadata for the printer each category routes to.  Routing itself
 // comes from the category list (Categories & printers); this is only for the
@@ -234,7 +234,9 @@ export default function AdminMenuPage() {
     if (badMod) return setErr(`Add-on price for "${badMod.label}" must be a number of 0 or more`);
     const mods = draft.options_available.map((m) => {
       const p = addonPrice(m);
-      return p > 0 ? { label: m.label, label_zh: m.label_zh, price: p } : { label: m.label, label_zh: m.label_zh };
+      const group = modifierGroupName(m);
+      const base = { label: m.label, label_zh: m.label_zh, ...(group ? { group } : {}) };
+      return p > 0 ? { ...base, price: p } : base;
     });
     setSaving(true);
     setErr(null);
@@ -850,6 +852,21 @@ export default function AdminMenuPage() {
                         ) : (
                           <span className="ml-2 text-xs text-[var(--ink-400)] font-normal">free</span>
                         )}
+                        {/* Group heading on the POS; blank = automatic (Options / No / Add-ons). */}
+                        <input
+                          type="text"
+                          list="modifier-groups"
+                          defaultValue={modifierGroupName(mod)}
+                          placeholder="Group: auto"
+                          aria-label={`Group for ${mod.label}`}
+                          onBlur={(e) => {
+                            const next = [...draft.options_available];
+                            const g = e.target.value.replace(/,/g, ' ').trim();
+                            next[idx] = { label: mod.label, label_zh: mod.label_zh, ...(mod.price != null ? { price: mod.price } : {}), ...(g ? { group: g } : {}) };
+                            setDraft({ ...draft, options_available: next });
+                          }}
+                          className="block mt-1 w-full max-w-[14rem] px-2 py-1 border border-[var(--ink-200)] rounded-lg text-xs font-normal bg-white focus:border-[var(--brand-500)] focus:outline-none"
+                        />
                       </span>
                       <span className="flex items-center gap-1 text-xs text-[var(--ink-500)]">
                         +RM
@@ -896,6 +913,12 @@ export default function AdminMenuPage() {
                   setDraft({ ...draft, options_available: [...draft.options_available, m] });
                 }}
               />
+              {/* Group names already used on any item, offered as suggestions. */}
+              <datalist id="modifier-groups">
+                {[...new Set(items.flatMap((it) => (Array.isArray(it.options_available) ? it.options_available : []).map(modifierGroupName)).filter(Boolean))].map((g) => (
+                  <option key={g} value={g} />
+                ))}
+              </datalist>
             </div>
 
             <div className="space-y-2 mb-5">
@@ -1088,6 +1111,7 @@ function ModifierAdder({ onAdd }: { onAdd: (m: ItemModifier) => void }) {
   const [en, setEn] = useState('');
   const [zh, setZh] = useState('');
   const [price, setPrice] = useState('');
+  const [group, setGroup] = useState('');
   const [bad, setBad] = useState(false);
 
   function submit() {
@@ -1100,7 +1124,8 @@ function ModifierAdder({ onAdd }: { onAdd: (m: ItemModifier) => void }) {
       setBad(true);
       return;
     }
-    onAdd({ label, label_zh: zh.replace(/,/g, ' ').trim(), ...(p ? { price: p } : {}) });
+    const g = group.replace(/,/g, ' ').trim();
+    onAdd({ label, label_zh: zh.replace(/,/g, ' ').trim(), ...(p ? { price: p } : {}), ...(g ? { group: g } : {}) });
     setEn('');
     setZh('');
     setPrice('');
@@ -1149,10 +1174,19 @@ function ModifierAdder({ onAdd }: { onAdd: (m: ItemModifier) => void }) {
           Add
         </button>
       </div>
+      <input
+        value={group}
+        onChange={(e) => setGroup(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), submit())}
+        list="modifier-groups"
+        placeholder="Group (optional), e.g. Noodle 面类"
+        aria-label="Group heading on the POS"
+        className={`${inputCls} mt-2`}
+      />
       <p className={`text-xs mt-1.5 ${bad ? 'text-[var(--brand-700)] font-semibold' : 'text-[var(--ink-400)]'}`}>
         {bad
           ? 'Price must be a number like 1 or 1.50.'
-          : 'Price is optional. Leave it blank for a free modifier like "No pork".'}
+          : 'Price is optional. Leave it blank for a free modifier like "No pork". Group is optional: modifiers with the same group show under that heading on the POS; blank groups are sorted into Options / No / Add-ons automatically.'}
       </p>
     </div>
   );
