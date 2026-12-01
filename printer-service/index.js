@@ -619,8 +619,33 @@ async function main() {
   setInterval(safeCatchUp, 60_000);
 }
 
+// --- single instance ----------------------------------------------------------
+// Two copies running at once (e.g. a Startup shortcut plus a window someone
+// opened by hand) would print every ticket twice. Holding a local-only port
+// is a lock the OS releases by itself when the process dies, even after a
+// crash or power cut, so there is no stale lock file to clean up.
+// Exit code 3 tells start-print.bat to stop retrying.
+const LOCK_PORT = Number(process.env.PRINT_SERVICE_LOCK_PORT) || 47123;
+
+function acquireSingleInstanceLock() {
+  return new Promise((resolve) => {
+    const server = require('net').createServer();
+    server.once('error', (err) => {
+      if (err.code === 'EADDRINUSE') {
+        console.error('❌ The printer service is already running on this computer.');
+        console.error('   Close the other printer service window first, or leave it running.');
+        process.exit(3);
+      }
+      // Any other error: don't block printing over the lock itself.
+      console.warn('⚠️  Could not take the single-instance lock:', err.message);
+      resolve();
+    });
+    server.listen(LOCK_PORT, '127.0.0.1', () => resolve());
+  });
+}
+
 if (require.main === module) {
-  main().catch((e) => {
+  acquireSingleInstanceLock().then(main).catch((e) => {
     console.error('Fatal:', e);
     process.exit(1);
   });

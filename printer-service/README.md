@@ -43,6 +43,26 @@ node index.js
 
 Keep it supervised (systemd, pm2, etc.) so it restarts after power cuts.
 
+### Windows laptop: start automatically
+
+The shop laptop runs Windows 11 with this folder at `C:\printer-service`.
+
+- `start-print.bat` starts the service in a window titled "FuHao Printer
+  Service" and restarts it 10 seconds after it stops (crash, no network at
+  boot, etc.). It checks for Node.js and `.env` first and runs `npm install`
+  if `node_modules` is missing.
+- `install-autostart.bat` (double-click once) puts a minimized
+  "FuHao Printer Service" shortcut in the user's Startup folder, removes
+  older hand-made `start-print.bat - Shortcut` entries, and starts it now.
+- `remove-autostart.bat` takes the shortcut away again.
+
+Startup only runs after Windows signs in, so the laptop also needs automatic
+sign-in, sleep set to Never and the lid action set to Do nothing.
+
+Only one copy can run at a time: the service holds local port 47123
+(`PRINT_SERVICE_LOCK_PORT` to change it) and a second copy exits with code 3
+instead of printing every ticket twice.
+
 ## Testing the printers
 
 The cashier screen has a **Test printers** button. It queues one `test` print
