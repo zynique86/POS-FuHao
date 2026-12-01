@@ -779,6 +779,26 @@ function PageHeader({
   tableNo: number;
   onTable: (n: number) => void;
 }) {
+  // Typed table number.  It may be empty while the waiter is typing; it is
+  // only applied on blur / Enter.  Empty or 0 falls back to the current
+  // table, so an order can never go to a blank table.
+  const [tableDraft, setTableDraft] = useState(String(tableNo));
+  const [draftFor, setDraftFor] = useState(tableNo);
+  if (draftFor !== tableNo) {
+    // Table changed from outside (− / + buttons): show the new number.
+    setDraftFor(tableNo);
+    setTableDraft(String(tableNo));
+  }
+  function commitTable() {
+    const n = parseInt(tableDraft, 10);
+    if (Number.isFinite(n) && n >= 1) {
+      if (n !== tableNo) onTable(n);
+      else setTableDraft(String(tableNo));
+    } else {
+      setTableDraft(String(tableNo));
+    }
+  }
+
   return (
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div>
@@ -826,11 +846,16 @@ function PageHeader({
               −
             </button>
             <input
-              type="number"
-              min={1}
-              value={tableNo}
-              onChange={(e) => onTable(Math.max(1, Math.trunc(Number(e.target.value)) || 1))}
-              className="w-14 text-center font-mono text-2xl font-bold text-[var(--brand-700)] bg-transparent focus:outline-none"
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              aria-label="Table number"
+              value={tableDraft}
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => setTableDraft(e.target.value.replace(/\D/g, '').slice(0, 3))}
+              onBlur={commitTable}
+              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+              className="w-14 text-center font-mono text-2xl font-bold text-[var(--brand-700)] bg-transparent focus:outline-none focus:bg-[var(--cream-100)] rounded-lg"
             />
             <button
               onClick={() => onTable(tableNo + 1)}
