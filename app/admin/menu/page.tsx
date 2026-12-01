@@ -1149,6 +1149,7 @@ type CatRow = {
   emoji: string;
   station: PrintStation;
   position: number;
+  packaging_fee: boolean;
 };
 
 function toRow(c: MenuCategory): CatRow {
@@ -1160,6 +1161,7 @@ function toRow(c: MenuCategory): CatRow {
     emoji: c.emoji ?? '',
     station: c.station,
     position: c.position,
+    packaging_fee: c.packaging_fee,
   };
 }
 
@@ -1172,7 +1174,8 @@ function rowChanged(r: CatRow, list: MenuCategory[]) {
     (c.name_zh ?? '') !== r.name_zh.trim() ||
     (c.emoji ?? '') !== r.emoji.trim() ||
     c.station !== r.station ||
-    c.position !== r.position
+    c.position !== r.position ||
+    c.packaging_fee !== r.packaging_fee
   );
 }
 
@@ -1220,6 +1223,7 @@ function CategoryManager({
         emoji: '',
         station: 'cashier',
         position: maxPos + 10,
+        packaging_fee: false,
       },
     ]);
     setOkMsg(null);
@@ -1259,10 +1263,17 @@ function CategoryManager({
         p_station: r.station,
         p_position: r.position,
       });
-      if (error) {
+      const saved = categories.find((c) => c.key === r.origKey);
+      const feeError = error || (!saved || saved.packaging_fee !== r.packaging_fee
+        ? (await supabase.rpc('set_category_packaging_fee', {
+            p_key: r.name.trim().toLowerCase(),
+            p_on: r.packaging_fee,
+          })).error
+        : null);
+      if (feeError) {
         setBusy(false);
         await onChanged();
-        return setErr(`Could not save "${r.name.trim()}": ${error.message}`);
+        return setErr(`Could not save "${r.name.trim()}": ${feeError.message}`);
       }
     }
     // New rows are now saved; drop the local copies (the reload brings
@@ -1378,6 +1389,16 @@ function CategoryManager({
                     Delete
                   </button>
                 </div>
+                <label className="flex items-center gap-2 mt-2 pl-8 text-sm text-[var(--ink-700)] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={r.packaging_fee}
+                    onChange={(e) => patch(r.rowId, { packaging_fee: e.target.checked })}
+                    disabled={busy}
+                    className="w-4 h-4"
+                  />
+                  Take away packaging fee (drinks: cup / bag)
+                </label>
                 <p className="text-[11px] text-[var(--ink-400)] mt-1.5 pl-8">
                   {r.origKey ? `${n} item${n === 1 ? '' : 's'}` : 'New, not saved yet'}
                   {r.origKey && changed ? ' · unsaved changes' : ''}

@@ -14,7 +14,7 @@
 // Orders saved before migrations/takeaway.sql have no order_type column and
 // are always dine-in.
 
-import { stationForCategory, type Order, type OrderType, type ShopSettings } from './types';
+import { chargesPackagingFee, type Order, type OrderType, type ShopSettings } from './types';
 
 type OrderLike = Pick<Order, 'id' | 'table_number'> &
   Partial<Pick<Order, 'order_type' | 'order_no' | 'takeaway_no' | 'customer_name' | 'customer_phone'>>;
@@ -97,8 +97,10 @@ export function pricingSettingsFor<
 export const TAKEAWAY_TAG = 'Take away 打包';
 
 // Packaging charge for a packed drink (Admin > Settings > "Take away drink
-// packaging"), in RM per drink.  Drinks = items whose category prints at the
-// Bar.  0 when the line isn't packed, isn't a drink or no fee is set.
+// packaging"), in RM per drink.  Which categories pay it is ticked per
+// category in Admin > Menu > Categories & printers (not tied to the printer:
+// congee can print at the Bar without paying a drink fee).  0 when the line
+// isn't packed, its category doesn't pay the fee or no fee is set.
 export function takeawayFeeFor(
   category: string | null | undefined,
   packed: boolean,
@@ -107,5 +109,5 @@ export function takeawayFeeFor(
   if (!packed) return 0;
   const fee = Math.round((Number(settings.takeaway_drink_fee) || 0) * 100) / 100;
   if (fee <= 0) return 0;
-  return stationForCategory(category) === 'bar' ? fee : 0;
+  return chargesPackagingFee(category) ? fee : 0;
 }
