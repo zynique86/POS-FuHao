@@ -105,6 +105,38 @@ export default function POSTerminal({
   // Category filter for faster ordering — 'all' shows every category.
   // Any other value must match a MenuItem.category key exactly.
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  // Phone: show every category chip wrapped in rows instead of one
+  // sideways-scrolling row.  Folds back up after a pick.
+  const [chipsExpanded, setChipsExpanded] = useState(false);
+  // Marks where the menu column starts, so picking a category can jump
+  // back to the top of its items.
+  const menuTopRef = useRef<HTMLDivElement>(null);
+  const chipRowRef = useRef<HTMLDivElement>(null);
+
+  // Pick a category: filter, fold the chip list, and if the page is
+  // scrolled down into the menu, jump back to the top of the menu so the
+  // first item of the new category is in view.
+  function pickCategory(key: string) {
+    setCategoryFilter(key);
+    setChipsExpanded(false);
+    const el = menuTopRef.current;
+    if (el) {
+      // 56px = the sticky app header (top-14).
+      const target = el.getBoundingClientRect().top + window.scrollY - 56;
+      if (window.scrollY > target) window.scrollTo({ top: target });
+    }
+    // Keep the picked chip visible in the sideways row.
+    requestAnimationFrame(() => {
+      const row = chipRowRef.current;
+      const chip = row?.querySelector<HTMLElement>(`[data-chip="${CSS.escape(key)}"]`);
+      if (row && chip) {
+        const left = chip.offsetLeft - row.offsetLeft;
+        if (left < row.scrollLeft || left + chip.offsetWidth > row.scrollLeft + row.clientWidth) {
+          row.scrollTo({ left: Math.max(0, left - 16), behavior: 'smooth' });
+        }
+      }
+    });
+  }
   const [sending, setSending] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
   const [optionsFor, setOptionsFor] = useState<MenuItem | null>(null);
@@ -544,6 +576,7 @@ export default function POSTerminal({
           {/* Sticky filter bar — one chip per menu category so items are easy
               to find.  Each category prints at one of three stations (back
               kitchen / front kitchen / bar); see stationForCategory in lib/types. */}
+          <div ref={menuTopRef} />
           <div className="sticky top-14 z-10 -mx-4 md:-mx-6 px-4 md:px-6 py-3 bg-[var(--cream-50)]/90 backdrop-blur border-b border-[var(--ink-200)] mb-6">
 
             {/* Category filter */}
@@ -551,10 +584,16 @@ export default function POSTerminal({
               <span className="hidden md:inline text-[10px] uppercase tracking-widest text-[var(--ink-500)] font-bold shrink-0">
                 Category
               </span>
-              <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1 no-scrollbar flex-1 min-w-0">
+              <div
+                ref={chipRowRef}
+                className={`flex gap-2 pb-1 -mx-1 px-1 flex-1 min-w-0 ${
+                  chipsExpanded ? 'flex-wrap' : 'overflow-x-auto no-scrollbar'
+                }`}
+              >
                 <FilterChip
+                  chipKey="all"
                   active={categoryFilter === 'all'}
-                  onClick={() => setCategoryFilter('all')}
+                  onClick={() => pickCategory('all')}
                   count={categoryCounts.all ?? 0}
                   variant="primary"
                 >
@@ -567,8 +606,9 @@ export default function POSTerminal({
                   return (
                     <FilterChip
                       key={c.key}
+                      chipKey={c.key}
                       active={categoryFilter === c.key}
-                      onClick={() => setCategoryFilter(c.key)}
+                      onClick={() => pickCategory(c.key)}
                       count={n}
                       variant="primary"
                     >
@@ -583,6 +623,20 @@ export default function POSTerminal({
                   );
                 })}
               </div>
+              {/* Show all / fold categories (phone + tablet). */}
+              <button
+                type="button"
+                onClick={() => setChipsExpanded((v) => !v)}
+                aria-expanded={chipsExpanded}
+                aria-label={chipsExpanded ? 'Show fewer categories' : 'Show all categories'}
+                className={`lg:hidden shrink-0 self-start w-10 h-10 rounded-full border inline-flex items-center justify-center text-lg font-bold transition ${
+                  chipsExpanded
+                    ? 'bg-[var(--ink-900)] text-white border-[var(--ink-900)]'
+                    : 'bg-white text-[var(--ink-700)] border-[var(--ink-200)]'
+                }`}
+              >
+                <span className={`inline-block transition-transform ${chipsExpanded ? 'rotate-180' : ''}`}>▾</span>
+              </button>
             </div>
           </div>
 
@@ -893,12 +947,14 @@ function TakeawayBar({
 // Unified filter chip.  `primary` is used for category (bigger, brand
 // coloured when active); `secondary` for station (compact, subtler).
 function FilterChip({
+  chipKey,
   active,
   onClick,
   count,
   children,
   variant = 'primary',
 }: {
+  chipKey?: string;
   active: boolean;
   onClick: () => void;
   count: number;
@@ -908,6 +964,7 @@ function FilterChip({
   const isPrimary = variant === 'primary';
   return (
     <button
+      data-chip={chipKey}
       onClick={onClick}
       className={[
         'rounded-full whitespace-nowrap transition inline-flex items-center gap-1.5',
