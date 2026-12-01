@@ -1363,6 +1363,11 @@ const MOD_LOOK: Record<ModifierKind, { idle: string; active: string; tag: string
     active: 'linear-gradient(135deg, var(--jade-500), var(--jade-600))',
     tag: 'text-[var(--jade-600)]',
   },
+  noodle: {
+    idle: 'bg-[#FFF7E0] text-[var(--gold-600)] border-[var(--gold-300)] hover:border-[var(--gold-500)]',
+    active: 'linear-gradient(135deg, var(--gold-400), var(--gold-600))',
+    tag: 'text-[var(--gold-600)]',
+  },
   other: {
     idle: 'bg-[var(--cream-100)] text-[var(--ink-700)] border-[var(--ink-200)] hover:border-[var(--brand-400)]',
     active: 'linear-gradient(135deg, var(--gold-500), var(--brand-600))',
@@ -1371,9 +1376,10 @@ const MOD_LOOK: Record<ModifierKind, { idle: string; active: string; tag: string
 };
 
 // Group headings on the item popup, shown when an item has more than one kind.
-const MOD_GROUP_ORDER: ModifierKind[] = ['other', 'remove', 'add'];
+const MOD_GROUP_ORDER: ModifierKind[] = ['other', 'noodle', 'remove', 'add'];
 const MOD_GROUP_TITLE: Record<ModifierKind, string> = {
   other: 'Options',
+  noodle: 'Noodle type',
   remove: 'No',
   add: 'Add-ons',
 };

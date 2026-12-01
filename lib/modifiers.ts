@@ -33,8 +33,9 @@ export function addonTag(m: Pick<ItemModifier, 'price'>): string {
 
 // What a modifier does, so the POS can colour it: 'remove' for "No pork",
 // 'add' for "+Prawn" or any priced add-on, 'other' for choices like "Braised".
-export type ModifierKind = 'remove' | 'add' | 'other';
+export type ModifierKind = 'remove' | 'add' | 'other' | 'noodle';
 export function modifierKind(m: ItemModifier): ModifierKind {
+  if (m.group === 'noodle') return 'noodle';
   const label = m.label.trim();
   if (/^no\b/i.test(label)) return 'remove';
   if (label.startsWith('+') || /^add\b/i.test(label) || addonPrice(m) > 0) return 'add';

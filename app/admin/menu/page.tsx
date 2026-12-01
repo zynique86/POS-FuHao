@@ -234,7 +234,8 @@ export default function AdminMenuPage() {
     if (badMod) return setErr(`Add-on price for "${badMod.label}" must be a number of 0 or more`);
     const mods = draft.options_available.map((m) => {
       const p = addonPrice(m);
-      return p > 0 ? { label: m.label, label_zh: m.label_zh, price: p } : { label: m.label, label_zh: m.label_zh };
+      const base = { label: m.label, label_zh: m.label_zh, ...(m.group ? { group: m.group } : {}) };
+      return p > 0 ? { ...base, price: p } : base;
     });
     setSaving(true);
     setErr(null);
@@ -850,6 +851,24 @@ export default function AdminMenuPage() {
                         ) : (
                           <span className="ml-2 text-xs text-[var(--ink-400)] font-normal">free</span>
                         )}
+                        {/* Tap to put this choice in the POS "Noodle type" row. */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = [...draft.options_available];
+                            const rest: ItemModifier = { label: mod.label, label_zh: mod.label_zh, ...(mod.price != null ? { price: mod.price } : {}) };
+                            next[idx] = mod.group === 'noodle' ? rest : { ...rest, group: 'noodle' };
+                            setDraft({ ...draft, options_available: next });
+                          }}
+                          aria-pressed={mod.group === 'noodle'}
+                          className={`ml-2 px-2 py-0.5 rounded-full text-[11px] font-semibold border align-middle ${
+                            mod.group === 'noodle'
+                              ? 'bg-[var(--gold-400)] text-white border-transparent'
+                              : 'bg-white text-[var(--ink-400)] border-[var(--ink-200)]'
+                          }`}
+                        >
+                          Noodle type
+                        </button>
                       </span>
                       <span className="flex items-center gap-1 text-xs text-[var(--ink-500)]">
                         +RM
