@@ -2,7 +2,7 @@
 // One place so pages, dashboards and reports stay consistent.
 
 import { supabase } from './supabase';
-import type { Expense, ExpenseKind } from './types';
+import type { Expense } from './types';
 
 // -------------------------------------------------------------------------
 // Error helper — Supabase returns plain objects ({message, code, hint,
@@ -51,9 +51,4 @@ export async function insertExpense(row: Omit<Expense, 'id' | 'created_at'>) {
 export async function deleteExpense(id: number) {
   const { error } = await supabase.from('expenses').delete().eq('id', id);
   if (error) throw toError(error, 'Failed to delete expense');
-}
-
-export function sumExpenses(rows: Expense[], kind?: ExpenseKind): number {
-  const list = kind ? rows.filter((r) => r.kind === kind) : rows;
-  return list.reduce((s, r) => s + Number(r.amount || 0), 0);
 }

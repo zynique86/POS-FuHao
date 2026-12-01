@@ -1,6 +1,6 @@
 import { createClient } from '@/lib/supabase-server';
 import { FALLBACK_SETTINGS } from '@/lib/settings';
-import POSTerminal from './pos-terminal';
+import POSTerminal from '@/components/pos-terminal';
 import type { MenuItem, ShopSettings } from '@/lib/types';
 
 // Force fresh SSR on every request so newly-added items and freshly-uploaded

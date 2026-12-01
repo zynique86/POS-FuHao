@@ -11,7 +11,7 @@
 // All strings have length <= WIDTH, enforced by assertWidth() in the tests.
 
 const {
-  WIDTH, DEFAULT_TZ, line, centre, twoCol, wrap,
+  WIDTH, DEFAULT_TZ, centre, twoCol, wrap,
   money, amount, fmtDate, fmtTime, receiptNumber,
 } = require('./format');
 
