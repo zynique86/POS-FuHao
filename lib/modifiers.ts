@@ -86,6 +86,19 @@ export function shareOptionText(pax: number, perPax: number): string {
 }
 
 // ---------------------------------------------------------------------------
+// SOLD BY PIECE
+// ---------------------------------------------------------------------------
+// One bowl of N pieces, e.g. Shui jiao RM1 each, 4 pcs + Mee (+RM1):
+//   4 × RM1.00 + RM1.00 = RM5.00   (the add-on is NOT multiplied by pieces)
+// Saved as ONE order line (qty 1) whose options start with "4 pcs 4粒".
+export function piecePrice(base: number, pieces: number, addons: number): number {
+  return Math.round((base * Math.max(1, pieces) + addons) * 100) / 100;
+}
+export function piecesOptionText(pieces: number): string {
+  return `${pieces} pcs ${pieces}粒`;
+}
+
+// ---------------------------------------------------------------------------
 // PORTION SIZES
 // ---------------------------------------------------------------------------
 // Some dishes are sold by portion with fixed, non-linear prices:
