@@ -56,14 +56,14 @@ export function stripAddonPrices(options: string): string {
 // ---------------------------------------------------------------------------
 // SHARED PLATE ("cook as pax")
 // ---------------------------------------------------------------------------
-// One plate cooked for N people.  Each pax pays (base − share_discount), and
-// modifier add-ons are charged per pax too, because the kitchen cooks a
-// bigger portion (2 pax = double prawn).
+// One plate cooked for N people.  Each pax pays (base − share_discount).
+// Modifier add-ons are charged ONCE per plate, not per pax (Zynique's rule,
+// 2026-12-01): +Prawn on a 2 pax share is still +RM2.
 //   Plain Noodle RM8, discount RM0.50, 2 pax            → RM7.50 × 2 = RM15.00
-//   same + Add prawn (+RM1)                              → RM8.50 × 2 = RM17.00
+//   same + Add prawn (+RM2)                              → RM15.00 + RM2 = RM17.00
 // Separate plates are ordered the normal way and keep the full price.
 
-export const ADDONS_PER_PAX = true;
+export const ADDONS_PER_PAX = false;
 
 export function shareDiscount(item: { share_discount?: number | null }): number {
   const n = Number(item.share_discount);
