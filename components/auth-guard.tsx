@@ -147,7 +147,7 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
 
           {/* Nav pills — scroll horizontally when they don't fit */}
           <nav className="flex-1 flex items-center gap-1 overflow-x-auto no-scrollbar">
-            <NavLink href="/"        active={pathname === '/'}                        label="POS" />
+            <NavLink href="/"        active={pathname === '/'}                        label="Order" />
             <NavLink href="/front-kitchen" active={pathname === '/front-kitchen'}     label="Front Kitchen" />
             <NavLink href="/kitchen" active={pathname === '/kitchen'}                 label="Back Kitchen" />
             <NavLink href="/bar"     active={pathname === '/bar'}                     label="Bar" />
