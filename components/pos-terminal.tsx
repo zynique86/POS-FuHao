@@ -22,6 +22,8 @@ import {
   addonPrice, addonTag, modifierName, modifierOptionText,
   platePrice, shareDiscount, shareOptionText, ADDONS_PER_PAX,
   portionSizes, sizeName, sizeOptionText, sizePriceRange,
+  modifierKind,
+  type ModifierKind,
 } from '@/lib/modifiers';
 import { orderCode, pricingSettingsFor, takeawayFeeFor, TAKEAWAY_TAG } from '@/lib/order-type';
 
@@ -1288,6 +1290,26 @@ function Row({ label, value }: { label: string; value: number }) {
 
 // ─── item options modal ──────────────────────────────────────────────────
 
+// Modifier chip colours on the item popup: "No ..." in red, add-ons ("+...",
+// or anything priced) in green, other choices (Braised, Dry Fried) neutral.
+const MOD_LOOK: Record<ModifierKind, { idle: string; active: string; tag: string }> = {
+  remove: {
+    idle: 'bg-[var(--brand-50)] text-[var(--brand-700)] border-[var(--brand-200)] hover:border-[var(--brand-400)]',
+    active: 'linear-gradient(135deg, var(--brand-500), var(--brand-700))',
+    tag: 'text-[var(--brand-700)]',
+  },
+  add: {
+    idle: 'bg-[var(--jade-100)] text-[var(--jade-600)] border-[#9DD9C0] hover:border-[var(--jade-500)]',
+    active: 'linear-gradient(135deg, var(--jade-500), var(--jade-600))',
+    tag: 'text-[var(--jade-600)]',
+  },
+  other: {
+    idle: 'bg-[var(--cream-100)] text-[var(--ink-700)] border-[var(--ink-200)] hover:border-[var(--brand-400)]',
+    active: 'linear-gradient(135deg, var(--gold-500), var(--brand-600))',
+    tag: 'text-[var(--brand-700)]',
+  },
+};
+
 function ItemOptionsModal({
   item,
   allowTakeaway,
@@ -1467,28 +1489,19 @@ function ItemOptionsModal({
             {mods.map((o, idx) => {
               const active = selected.has(idx);
               const tag = addonTag(o);
+              const look = MOD_LOOK[modifierKind(o)];
               return (
                 <button
                   key={`${o.label}-${idx}`}
                   onClick={() => toggle(idx)}
                   title={modifierName(o)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-bold transition ${
-                    active
-                      ? 'text-white'
-                      : 'bg-[var(--cream-100)] text-[var(--ink-700)] border border-[var(--ink-200)] hover:border-[var(--brand-400)]'
-                  }`}
-                  style={
-                    active
-                      ? {
-                          background: 'linear-gradient(135deg, var(--gold-500), var(--brand-600))',
-                        }
-                      : undefined
-                  }
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold transition border ${active ? 'text-white border-transparent' : look.idle}`}
+                  style={active ? { background: look.active } : undefined}
                 >
                   {o.label}
                   {o.label_zh && <span> · {o.label_zh}</span>}
                   {tag && (
-                    <span className={`ml-1.5 font-mono ${active ? 'text-white' : 'text-[var(--brand-700)]'}`}>
+                    <span className={`ml-1.5 font-mono ${active ? 'text-white' : look.tag}`}>
                       {tag}
                     </span>
                   )}
