@@ -59,6 +59,10 @@ export type MenuItem = {
   // An item that was ever sold can't be deleted (migrations/data_foundations.sql).
   archived_at?: string | null;
   archived_by?: string | null;
+  // Shown inside another item's card on the POS (e.g. Kopi O inside Kopi):
+  // that item's id, or null for its own card.  See lib/variants.ts.
+  // Column added by migrations/menu_variants.sql.
+  variant_of?: number | null;
 };
 
 // Where a print job lands. Kitchen and bar are prep stations;

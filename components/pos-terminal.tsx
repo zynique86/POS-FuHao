@@ -18,6 +18,7 @@ import {
   type ShopSettings,
 } from '@/lib/types';
 import { findCategory, sortByCategoryOrder, sortMenuItems, useMenuCategories } from '@/lib/categories';
+import { buildMenuCards, type MenuCard } from '@/lib/variants';
 import {
   addonPrice, addonTag, modifierName, modifierOptionText,
   platePrice, shareDiscount, shareOptionText, ADDONS_PER_PAX,
@@ -143,7 +144,7 @@ export default function POSTerminal({
   }
   const [sending, setSending] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
-  const [optionsFor, setOptionsFor] = useState<MenuItem | null>(null);
+  const [optionsFor, setOptionsFor] = useState<MenuCard | null>(null);
   // Category key the "Custom item" form is open for (null = closed).
   const [customFor, setCustomFor] = useState<string | null>(null);
   // Admin-editable category list (order, icon, printer) — live.
@@ -321,14 +322,16 @@ export default function POSTerminal({
     [items, categoryFilter]
   );
 
-  // Per-category counts — one number under each category chip.
+  // Per-category counts — one number under each category chip.  Counts
+  // cards, so Kopi with its types inside counts once.
   const categoryCounts = useMemo(() => {
     const available = items.filter(
       (i) => !i.archived_at && i.is_available !== false && i.temporarily_disabled !== true
     );
-    const counts: Record<string, number> = { all: available.length };
-    for (const it of available) {
-      const k = it.category || 'Other';
+    const cards = buildMenuCards(items, available);
+    const counts: Record<string, number> = { all: cards.length };
+    for (const c of cards) {
+      const k = c.card.category || 'Other';
       counts[k] = (counts[k] || 0) + 1;
     }
     return counts;
@@ -349,16 +352,18 @@ export default function POSTerminal({
   );
 
   const grouped = useMemo(() => {
-    const m = new Map<string, MenuItem[]>();
-    for (const i of visibleItems) {
-      const c = i.category || 'Other';
+    // One card per item, except types shown inside another item's card
+    // (Kopi O inside Kopi) — see lib/variants.ts.
+    const m = new Map<string, MenuCard[]>();
+    for (const card of buildMenuCards(items, visibleItems)) {
+      const c = card.card.category || 'Other';
       if (!m.has(c)) m.set(c, []);
-      m.get(c)!.push(i);
+      m.get(c)!.push(card);
     }
     // Sort sections in the admin-defined category order, then any
     // unrecognised keys alphabetically.
     return sortByCategoryOrder([...m.entries()], categories);
-  }, [visibleItems, categories]);
+  }, [items, visibleItems, categories]);
 
   // Lookup map used by the cart to render thumbnails for existing (sent)
   // items — the order_items row only carries name snapshots, not images.
@@ -374,8 +379,8 @@ export default function POSTerminal({
   // Opening the item opens a modal for qty + optional modifiers + note.
   // If the user just wants a plain qty=1 with no options, they can tap "Add"
   // in the modal without touching anything.
-  function openAddModal(item: MenuItem) {
-    setOptionsFor(item);
+  function openAddModal(card: MenuCard) {
+    setOptionsFor(card);
   }
 
   function addLineToCart(line: CartLine) {
@@ -696,11 +701,12 @@ export default function POSTerminal({
                   </h2>
                 )}
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
-                  {list.map((item) => (
+                  {list.map((card) => (
                     <MenuButton
-                      key={item.id}
-                      item={item}
-                      onAdd={() => openAddModal(item)}
+                      key={card.card.id}
+                      item={card.card}
+                      variants={card.variants}
+                      onAdd={() => openAddModal(card)}
                     />
                   ))}
                   {/* Dish not on the menu? Ring it up here — prints at
@@ -724,7 +730,8 @@ export default function POSTerminal({
         {/* Item options modal */}
         {optionsFor && (
           <ItemOptionsModal
-            item={optionsFor}
+            item={optionsFor.card}
+            variants={optionsFor.variants}
             allowTakeaway={mode === 'dine_in'}
             onCancel={() => setOptionsFor(null)}
             onAdd={(line) => {
@@ -1045,7 +1052,9 @@ function FilterChip({
   );
 }
 
-function MenuButton({ item, onAdd }: { item: MenuItem; onAdd: () => void }) {
+function MenuButton({ item, variants, onAdd }: { item: MenuItem; variants?: MenuItem[]; onAdd: () => void }) {
+  // A card with types inside (Kopi → Kopi / Kopi O / Kopi C).
+  const types = variants && variants.length > 1 ? variants : null;
   return (
     <button
       onClick={onAdd}
@@ -1076,9 +1085,23 @@ function MenuButton({ item, onAdd }: { item: MenuItem; onAdd: () => void }) {
               {item.name_zh}
             </p>
           )}
+          {types && (
+            <span className="inline-block mt-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--cream-100)] text-[var(--brand-700)] border border-[var(--ink-200)]">
+              {types.length} types
+            </span>
+          )}
         </div>
         <div className="mt-2.5 md:mt-3 flex items-center justify-between gap-2">
           {(() => {
+            if (types) {
+              const min = Math.min(...types.map((t) => Number(t.price)));
+              return (
+                <span className="text-[var(--brand-700)] font-mono font-bold text-sm md:text-base whitespace-nowrap">
+                  <span className="font-sans text-[11px] font-semibold text-[var(--ink-500)]">from </span>
+                  RM {min.toFixed(2)}
+                </span>
+              );
+            }
             const range = sizePriceRange(item);
             if (range) {
               return (
@@ -1448,17 +1471,30 @@ const CUSTOM_GROUP_LOOK = {
 };
 
 function ItemOptionsModal({
-  item,
+  item: card,
+  variants,
   allowTakeaway,
   onCancel,
   onAdd,
 }: {
   item: MenuItem;
+  // The orderable types inside this card (Kopi / Kopi O / Kopi C), card
+  // item first.  More than one = the popup starts with a "Type" row and the
+  // waiter must pick one; the picked type is what goes in the cart, so
+  // tickets and reports show the real drink.  See lib/variants.ts.
+  variants?: MenuItem[];
   // Dine-in only: offer "pack this item to take away".
   allowTakeaway: boolean;
   onCancel: () => void;
   onAdd: (line: CartLine) => void;
 }) {
+  const types = variants && variants.length > 1 ? variants : null;
+  const [typeId, setTypeId] = useState<number | null>(null);
+  const needsType = types != null && typeId == null;
+  // The item actually being ordered.  Until a type is picked, the first
+  // type's hot/cold and modifiers are shown (prices hidden).
+  const item: MenuItem =
+    (types && types.find((t) => t.id === typeId)) || variants?.[0] || card;
   const [qty, setQty] = useState(1);
   // Chosen modifiers, by their index in item.options_available.
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -1513,8 +1549,28 @@ function ItemOptionsModal({
     });
   }
 
+  // Switch type: keep the picked modifiers the new type also has (matched
+  // by name, e.g. Kosong), and reset the size choice to the new type's.
+  function pickType(t: MenuItem) {
+    if (t.id === item.id && typeId != null) return;
+    const oldMods = Array.isArray(item.options_available) ? item.options_available : [];
+    const newMods = Array.isArray(t.options_available) ? t.options_available : [];
+    const keep = new Set<number>();
+    for (const idx of selected) {
+      const m = oldMods[idx];
+      if (!m) continue;
+      const j = newMods.findIndex((n) => n.label === m.label && (n.label_zh || '') === (m.label_zh || ''));
+      if (j >= 0) keep.add(j);
+    }
+    setSelected(keep);
+    const newSizes = portionSizes(t);
+    setSizeIdx(newSizes.length === 1 ? 0 : null);
+    setPax(1);
+    setTypeId(t.id);
+  }
+
   function submit() {
-    if (needsSize) return;
+    if (needsSize || needsType) return;
     const tempLabel = hasHotCold ? (temp === 'cold' ? 'Cold 冰' : 'Hot 热') : null;
     const line: CartLine = {
       key: `${item.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -1536,11 +1592,53 @@ function ItemOptionsModal({
   }
 
   return (
-    <ModalShell onClose={onCancel} title={item.name_en} sub={item.name_zh ?? undefined}>
-      {item.image_url && (
+    <ModalShell
+      onClose={onCancel}
+      title={types ? card.name_en : item.name_en}
+      sub={(types ? card.name_zh : item.name_zh) ?? undefined}
+    >
+      {(types ? card.image_url : item.image_url) && (
         <div className="w-full aspect-[4/2] rounded-2xl overflow-hidden mb-4 bg-[var(--cream-100)]">
-          <img src={item.image_url} alt="" className="w-full h-full object-cover" />
+          <img src={(types ? card.image_url : item.image_url) as string} alt="" className="w-full h-full object-cover" />
         </div>
+      )}
+
+      {types && (
+        <>
+          <p className="block text-xs uppercase tracking-widest text-[var(--ink-500)] mb-2 font-semibold">
+            Type {needsType && <span className="text-[var(--brand-600)] normal-case tracking-normal">· pick one</span>}
+          </p>
+          <div className={`grid gap-2 mb-4 ${types.length === 2 ? 'grid-cols-2' : types.length === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3'}`}>
+            {types.map((t) => {
+              const active = typeId === t.id;
+              const tSizes = portionSizes(t);
+              const priceText = tSizes.length > 0
+                ? `from RM ${Math.min(...tSizes.map((z) => z.price)).toFixed(2)}`
+                : `RM ${Number(t.price).toFixed(2)}${t.price_cold != null && Number(t.price_cold) !== Number(t.price) ? ` / ${Number(t.price_cold).toFixed(2)}` : ''}`;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => pickType(t)}
+                  aria-pressed={active}
+                  className={`py-3 px-2 rounded-xl text-sm font-bold transition flex flex-col items-center gap-0.5 ${
+                    active
+                      ? 'text-white'
+                      : 'bg-[var(--cream-100)] text-[var(--ink-700)] border border-[var(--ink-200)] hover:border-[var(--brand-400)]'
+                  }`}
+                  style={active ? { background: 'linear-gradient(135deg, var(--brand-600), var(--brand-800))' } : undefined}
+                >
+                  <span className="leading-tight text-center text-base">{t.name_en}</span>
+                  {t.name_zh && (
+                    <span className={`leading-tight text-center text-xs font-semibold ${active ? 'text-white/90' : 'text-[var(--ink-500)]'}`}>{t.name_zh}</span>
+                  )}
+                  <span className={`font-mono text-xs ${active ? 'text-white/90' : 'text-[var(--brand-700)]'}`}>
+                    {priceText}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </>
       )}
 
       {hasSizes && (
@@ -1594,7 +1692,7 @@ function ItemOptionsModal({
                 }`}
                 style={temp === o.k ? { background: 'linear-gradient(135deg, var(--brand-600), var(--brand-800))' } : undefined}
               >
-                {o.label} · RM {o.p.toFixed(2)}
+                {o.label}{needsType ? '' : ` · RM ${Number(o.p).toFixed(2)}`}
               </button>
             ))}
           </div>
@@ -1739,8 +1837,10 @@ function ItemOptionsModal({
 
       <div className="grid grid-cols-2 gap-2">
         <SecondaryBtn onClick={onCancel}>Cancel</SecondaryBtn>
-        <PrimaryBtn onClick={submit} disabled={needsSize}>
-          {needsSize
+        <PrimaryBtn onClick={submit} disabled={needsSize || needsType}>
+          {needsType
+            ? 'Pick a type'
+            : needsSize
             ? 'Pick a size'
             : `Add ${lineQty > 1 ? `${lineQty}× ` : ''}· RM ${(unitPrice * lineQty).toFixed(2)}`}
         </PrimaryBtn>

@@ -15,6 +15,7 @@ import {
   type MenuCategory,
 } from '@/lib/categories';
 import { ADMIN_MAIN } from '@/lib/admin-layout';
+import { variantParent } from '@/lib/variants';
 import { addonPrice, addonTag, modifierGroupName, portionSizes, sizePriceRange } from '@/lib/modifiers';
 
 // Display metadata for the printer each category routes to.  Routing itself
@@ -48,6 +49,7 @@ type Draft = {
   portion_sizes: SizeDraft[]; // empty = one price, no size choice
   sold_by_piece: boolean; // POS counter picks pieces; add-ons once per bowl
   skip_kitchen_print: boolean; // sold and billed, but no station ticket / KDS
+  variant_of: string; // id of the card this item shows inside on the POS; '' = own card
   category: string;
   is_available: boolean;
   temporarily_disabled: boolean;
@@ -64,6 +66,7 @@ const EMPTY: Draft = {
   portion_sizes: [],
   sold_by_piece: false,
   skip_kitchen_print: false,
+  variant_of: '',
   category: 'Dim Sum',
   is_available: true,
   temporarily_disabled: false,
@@ -88,6 +91,8 @@ export default function AdminMenuPage() {
   const hasPieceColumn = items.some((i) => 'sold_by_piece' in i);
   // True once migrations/skip_kitchen_print.sql has added menu_items.skip_kitchen_print.
   const hasSkipPrintColumn = items.some((i) => 'skip_kitchen_print' in i);
+  // True once migrations/menu_variants.sql has added menu_items.variant_of.
+  const hasVariantColumn = items.some((i) => 'variant_of' in i);
   // Reorder mode: the category being reordered and its items, top to bottom.
   const [reorder, setReorder] = useState<{ category: string; list: MenuItem[] } | null>(null);
   const [savingOrder, setSavingOrder] = useState(false);
@@ -175,6 +180,7 @@ export default function AdminMenuPage() {
       portion_sizes: portionSizes(item).map((sz) => ({ label: sz.label, label_zh: sz.label_zh, price: sz.price.toFixed(2) })),
       sold_by_piece: item.sold_by_piece === true,
       skip_kitchen_print: item.skip_kitchen_print === true,
+      variant_of: item.variant_of != null ? String(item.variant_of) : '',
       category: item.category || 'Other',
       is_available: item.is_available !== false,
       temporarily_disabled: item.temporarily_disabled === true,
@@ -215,6 +221,20 @@ export default function AdminMenuPage() {
     }
     if (draft.sold_by_piece && Number(draft.share_discount) > 0) {
       return setErr('An item sold by the piece can\'t also be a shared plate. Clear the shared-plate discount.');
+    }
+    // "Show inside": one level only, same category, never itself.
+    const variantOf = draft.variant_of ? Number(draft.variant_of) : null;
+    if (variantOf != null) {
+      const parent = items.find((i) => i.id === variantOf);
+      if (!parent || parent.archived_at) return setErr('The card picked in "Show inside" no longer exists. Pick another or choose "Own card".');
+      if (variantOf === draft.id) return setErr('An item can\'t be shown inside itself.');
+      if (parent.variant_of != null) return setErr(`"${parent.name_en}" is itself shown inside another card. Pick its main card instead.`);
+      if ((parent.category || 'Other').trim().toLowerCase() !== (draft.category.trim() || 'Other').toLowerCase()) {
+        return setErr(`"${parent.name_en}" is in another category. Types must be in the same category as their card.`);
+      }
+      if (draft.id && items.some((i) => !i.archived_at && i.variant_of === draft.id)) {
+        return setErr('Other items are shown inside this one, so it can\'t go inside another card.');
+      }
     }
     // With sizes, the item's base price follows the first size so lists and
     // reports that show one price stay sensible.
@@ -259,6 +279,8 @@ export default function AdminMenuPage() {
       ...(hasPieceColumn ? { sold_by_piece: draft.sold_by_piece } : {}),
       // Only sent once migrations/skip_kitchen_print.sql has added the column.
       ...(hasSkipPrintColumn ? { skip_kitchen_print: draft.skip_kitchen_print } : {}),
+      // Only sent once migrations/menu_variants.sql has added the column.
+      ...(hasVariantColumn ? { variant_of: variantOf } : {}),
       image_url: draft.image_url.trim() || null,
       options_available: mods,
       category: draft.category.trim() || 'Other',
@@ -511,6 +533,23 @@ export default function AdminMenuPage() {
                       {item.name_zh && (
                         <div className="text-sm text-[var(--ink-500)]">{item.name_zh}</div>
                       )}
+                      {(() => {
+                        const parent = variantParent(item, items);
+                        if (parent) {
+                          return (
+                            <span className="inline-block mt-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--cream-100)] text-[var(--ink-600)] border border-[var(--ink-200)]">
+                              Shown inside {parent.name_en}
+                            </span>
+                          );
+                        }
+                        const kids = items.filter((i) => !i.archived_at && variantParent(i, items)?.id === item.id);
+                        if (kids.length === 0) return null;
+                        return (
+                          <span className="inline-block mt-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--cream-100)] text-[var(--brand-700)] border border-[var(--ink-200)]">
+                            Card with {kids.length + 1} types: {[item, ...kids].map((k) => k.name_en).join(', ')}
+                          </span>
+                        );
+                      })()}
                     </div>
                     {(() => {
                       if (item.skip_kitchen_print) {
@@ -841,6 +880,51 @@ export default function AdminMenuPage() {
                   <option value={draft.category}>{draft.category}</option>
                 )}
               </select>
+            </Field>
+
+            <Field label="Show inside (one card on the POS)">
+              {(() => {
+                const cat = (draft.category.trim() || 'Other').toLowerCase();
+                const hasKids = !!draft.id && items.some((i) => !i.archived_at && i.variant_of === draft.id);
+                const choices = sortMenuItems(items).filter(
+                  (i) =>
+                    !i.archived_at &&
+                    i.id !== draft.id &&
+                    i.variant_of == null &&
+                    (i.category || 'Other').trim().toLowerCase() === cat
+                );
+                const current = draft.variant_of ? Number(draft.variant_of) : null;
+                const currentMissing = current != null && !choices.some((c) => c.id === current);
+                return (
+                  <>
+                    <select
+                      value={draft.variant_of}
+                      disabled={!hasVariantColumn || hasKids}
+                      onChange={(e) => setDraft({ ...draft, variant_of: e.target.value })}
+                      className="w-full px-4 py-3 border border-[var(--ink-200)] rounded-xl bg-white focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)] disabled:bg-[var(--ink-100)]"
+                    >
+                      <option value="">Own card (not inside another item)</option>
+                      {choices.map((c) => (
+                        <option key={c.id} value={String(c.id)}>
+                          Inside {c.name_en}{c.name_zh ? ` · ${c.name_zh}` : ''}
+                        </option>
+                      ))}
+                      {currentMissing && (
+                        <option value={draft.variant_of}>
+                          Inside {items.find((i) => i.id === current)?.name_en ?? `item #${current}`} (other category)
+                        </option>
+                      )}
+                    </select>
+                    <span className="text-xs text-[var(--ink-400)]">
+                      {!hasVariantColumn
+                        ? 'Needs the menu_variants database update before it can be used.'
+                        : hasKids
+                        ? 'Other items are shown inside this card, so it stays its own card.'
+                        : 'E.g. set Kopi O to "Inside Kopi": the POS shows one Kopi card, and staff pick Kopi / Kopi O / Kopi C at the top of the popup. Tickets and reports still show the real name and price.'}
+                    </span>
+                  </>
+                );
+              })()}
             </Field>
 
             <Field label="Prints at (set by category)">
