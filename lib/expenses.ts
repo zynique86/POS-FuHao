@@ -48,7 +48,31 @@ export async function insertExpense(row: Omit<Expense, 'id' | 'created_at'>) {
   return data as Expense;
 }
 
+// Fields an admin may correct on an existing entry.  Whether it was paid
+// from the drawer, its date and its shift are not edited here: the
+// expenses_drawer trigger keeps a pay out on the shift it came from.
+export type ExpenseEdit = Partial<Pick<Expense,
+  'kind' | 'amount' | 'payment_method' | 'description' | 'supplier' | 'staff_name' |
+  'hours' | 'normal_wage' | 'ot_amount' | 'other_amount' | 'note' | 'receipt_url'>>;
+
+export async function updateExpense(id: number, patch: ExpenseEdit) {
+  // .select() so a row hidden by RLS (not an admin) comes back as an error
+  // instead of a silent "saved" that changed nothing.
+  const { data, error } = await supabase
+    .from('expenses').update(patch).eq('id', id).select('*');
+  if (error) throw toError(error, 'Failed to save changes');
+  if (!data || data.length === 0) {
+    throw new Error('Nothing was changed. Only an admin can edit expenses, or the entry was already deleted.');
+  }
+  return data[0] as Expense;
+}
+
 export async function deleteExpense(id: number) {
-  const { error } = await supabase.from('expenses').delete().eq('id', id);
+  // Supabase reports no error when RLS blocks a delete; it just deletes
+  // nothing.  Ask for the deleted row back so that case shows a message.
+  const { data, error } = await supabase.from('expenses').delete().eq('id', id).select('id');
   if (error) throw toError(error, 'Failed to delete expense');
+  if (!data || data.length === 0) {
+    throw new Error('Nothing was deleted. Only an admin can delete expenses, or the entry was already deleted.');
+  }
 }

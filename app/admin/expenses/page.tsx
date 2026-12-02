@@ -15,7 +15,7 @@
 //   underneath are just for your own paper trail (supplier, meat,
 //   flour, etc.) — the system never splits them by menu category.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listExpensesForDate, deleteExpense } from '@/lib/expenses';
 import { ExpenseForm, EXPENSE_KINDS, extractMessage } from '@/components/expense-form';
 import { fetchOpenShift } from '@/lib/shifts';
@@ -67,7 +67,11 @@ export default function ExpensesPage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [me, setMe] = useState<{ email: string | null }>({ email: null });
-  const [shiftOpen, setShiftOpen] = useState(false);
+  const [openShiftId, setOpenShiftId] = useState<number | null>(null);
+  const shiftOpen = openShiftId != null;
+  // The entry being corrected, shown in the left card instead of the Add form.
+  const [editing, setEditing] = useState<Expense | null>(null);
+  const formRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -80,7 +84,7 @@ export default function ExpensesPage() {
       ]);
       setRows(list);
       setMe({ email: u.email });
-      setShiftOpen(!!shift);
+      setOpenShiftId(shift ? Number(shift.id) : null);
     } catch (e: unknown) {
       setErr(extractMessage(e));
     } finally {
@@ -91,6 +95,24 @@ export default function ExpensesPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Leave edit mode when the day or tab changes.
+  useEffect(() => {
+    setEditing(null);
+  }, [date, tab]);
+
+  // A drawer pay out from a shift that has since closed: its cash count and
+  // Z report are final, so its amount can't change and it can't be deleted.
+  function isClosedPayOut(r: Expense): boolean {
+    return !!r.paid_from_drawer && r.shift_id != null && Number(r.shift_id) !== openShiftId;
+  }
+
+  function onEdit(r: Expense) {
+    setErr(null);
+    setEditing(r);
+    // On a phone the form is above the list, so bring it into view.
+    requestAnimationFrame(() => formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
 
   // Totals for the top summary bar — one number per expense kind.
   const totals = useMemo(() => {
@@ -110,10 +132,20 @@ export default function ExpensesPage() {
 
   const rowsThisTab = rows.filter((r) => r.kind === tab);
 
-  async function onDelete(id: number) {
-    if (!confirm('Delete this entry?')) return;
+  async function onDelete(r: Expense) {
+    if (isClosedPayOut(r)) {
+      setErr("This pay out's shift is already closed, so it can't be deleted. Use Edit to fix the details.");
+      return;
+    }
+    const what = `${fmt(r.amount)} · ${r.kind === 'wages' ? r.staff_name || 'Staff' : r.description || r.supplier || EXPENSE_LABELS[r.kind].label}`;
+    const msg = r.paid_from_drawer
+      ? `Delete this pay out (${what})?\n\nIt will no longer come off the expected cash in the drawer.`
+      : `Delete this entry (${what})?`;
+    if (!confirm(msg)) return;
+    setErr(null);
     try {
-      await deleteExpense(id);
+      await deleteExpense(r.id);
+      if (editing?.id === r.id) setEditing(null);
       await load();
     } catch (e: unknown) {
       setErr(extractMessage(e));
@@ -121,6 +153,7 @@ export default function ExpensesPage() {
   }
 
   async function onSaved() {
+    setEditing(null);
     await load();
   }
 
@@ -166,12 +199,36 @@ export default function ExpensesPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
         {/* Left side: entry form */}
-        <div className="lg:col-span-2">
+        <div className="lg:col-span-2 scroll-mt-4" ref={formRef}>
           <ContentCard>
+            {editing ? (
+              <>
+                <h2 className="text-lg font-bold text-[var(--ink-900)] mb-1 flex items-center gap-2">
+                  <span>✏️</span>
+                  Edit entry
+                </h2>
+                <p className="text-xs text-[var(--ink-500)] mb-4">
+                  Changes are saved to the Activity Log with the old and new values.
+                </p>
+                <ExpenseForm
+                  key={`edit-${editing.id}`}
+                  kind={editing.kind}
+                  date={editing.business_date}
+                  actorEmail={me.email}
+                  onSaved={onSaved}
+                  onCancel={() => setEditing(null)}
+                  drawer="optional"
+                  shiftOpen={shiftOpen}
+                  isToday={editing.business_date === todayISO()}
+                  editing={editing}
+                  shiftClosed={isClosedPayOut(editing)}
+                />
+              </>
+            ) : (
+            <>
             <h2 className="text-lg font-bold text-[var(--ink-900)] mb-4 flex items-center gap-2">
               <span>{EXPENSE_LABELS[tab].emoji}</span>
               Add {EXPENSE_LABELS[tab].label}
-              
             </h2>
             <ExpenseForm
               key={tab}
@@ -183,6 +240,8 @@ export default function ExpensesPage() {
               shiftOpen={shiftOpen}
               isToday={date === todayISO()}
             />
+            </>
+            )}
           </ContentCard>
         </div>
 
@@ -210,7 +269,14 @@ export default function ExpensesPage() {
             ) : (
               <ul className="divide-y divide-[var(--ink-100)]">
                 {rowsThisTab.map((r) => (
-                  <ExpenseRow key={r.id} row={r} onDelete={() => onDelete(r.id)} />
+                  <ExpenseRow
+                    key={r.id}
+                    row={r}
+                    selected={editing?.id === r.id}
+                    canDelete={!isClosedPayOut(r)}
+                    onEdit={() => onEdit(r)}
+                    onDelete={() => onDelete(r)}
+                  />
                 ))}
               </ul>
             )}
@@ -258,13 +324,21 @@ function SummaryTile({
 // Row list item
 // -------------------------------------------------------------------------
 
-function ExpenseRow({ row, onDelete }: { row: Expense; onDelete: () => void }) {
+function ExpenseRow({
+  row, selected, canDelete, onEdit, onDelete,
+}: {
+  row: Expense;
+  selected: boolean;
+  canDelete: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
   const pm = row.payment_method
     ? PAY_METHOD_LABELS[row.payment_method as PayMethod]
     : null;
 
   return (
-    <li className="py-3 flex items-start justify-between gap-4">
+    <li className={`py-3 flex items-start justify-between gap-4 ${selected ? 'bg-[var(--brand-50)] -mx-3 px-3 rounded-xl' : ''}`}>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
           <p className="font-semibold text-[var(--ink-900)]">
@@ -312,12 +386,26 @@ function ExpenseRow({ row, onDelete }: { row: Expense; onDelete: () => void }) {
       </div>
       <div className="flex flex-col items-end gap-1">
         <p className="text-lg font-bold text-[var(--ink-900)]">{fmt(row.amount)}</p>
-        <button
-          onClick={onDelete}
-          className="text-xs text-[var(--brand-600)] hover:text-[var(--brand-800)] font-medium"
-        >
-          Delete
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={onEdit}
+            className="text-sm px-3 py-1.5 rounded-lg border border-[var(--ink-200)] text-[var(--ink-700)] hover:border-[var(--brand-300)] font-medium"
+          >
+            Edit
+          </button>
+          {canDelete ? (
+            <button
+              onClick={onDelete}
+              className="text-sm px-3 py-1.5 rounded-lg text-[var(--brand-600)] hover:bg-[var(--brand-50)] font-medium"
+            >
+              Delete
+            </button>
+          ) : (
+            <span className="text-[11px] text-[var(--ink-400)] px-1" title="This pay out's shift is closed">
+              Shift closed
+            </span>
+          )}
+        </div>
       </div>
     </li>
   );
