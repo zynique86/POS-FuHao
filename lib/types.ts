@@ -51,6 +51,10 @@ export type MenuItem = {
   // PIECES for one bowl, and add-ons are charged once per bowl, not per
   // piece.  Column added by migrations/sold_by_piece.sql.
   sold_by_piece?: boolean;
+  // "No kitchen ticket": still sold and billed, but left off every station
+  // prep ticket and the kitchen display (e.g. Dim sum taken straight from
+  // the steamer).  Column added by migrations/skip_kitchen_print.sql.
+  skip_kitchen_print?: boolean;
   // Archived items are hidden everywhere but keep their sales history.
   // An item that was ever sold can't be deleted (migrations/data_foundations.sql).
   archived_at?: string | null;
@@ -163,6 +167,10 @@ export type OrderItem = {
   // Columns added by migrations/custom_item.sql; older rows/DBs omit them.
   category?: string | null;
   is_custom?: boolean;
+  // Snapshot of the menu item's "No kitchen ticket" setting when the order
+  // was sent (migrations/skip_kitchen_print.sql).  True = not on any station
+  // ticket or kitchen display; still on the bill and receipt.
+  skip_kitchen_print?: boolean;
 };
 
 export type OrderStatus = 'open' | 'closed' | 'paid' | 'void' | 'refunded';
