@@ -528,7 +528,7 @@ export default function CashierPage() {
         />
       )}
 
-      {screen.kind === 'closeShift' && shift && (
+      {screen.kind === 'closeShift' && shift && me.admin && (
         <CloseShiftModal
           shift={shift}
           summary={summary}
@@ -553,7 +553,7 @@ export default function CashierPage() {
         />
       )}
 
-      {screen.kind === 'payOut' && shift && (
+      {screen.kind === 'payOut' && shift && me.admin && (
         <ModalShell
           onClose={() => setScreen({ kind: 'closed' })}
           title="Pay out from drawer"
@@ -643,7 +643,8 @@ function ShiftBanner({
     </>
   );
 
-  // Staff: no money on screen, only that a shift is open.
+  // Staff: no money on screen and no Pay out / Close shift (admins only;
+  // the database refuses both for staff, migrations/admin_only_close_payout.sql).
   if (!admin) {
     return (
       <div
@@ -654,7 +655,7 @@ function ShiftBanner({
         }}
       >
         <BannerStat label="Shift opened" value={timeOf(shift.opened_at)} sub={shift.opened_by ? `by ${shift.opened_by}` : undefined} />
-        <div className="flex flex-wrap justify-end gap-2">{buttons}</div>
+        <p className="text-sm text-[var(--ink-500)]">Pay outs and closing the shift are done by an admin.</p>
       </div>
     );
   }
