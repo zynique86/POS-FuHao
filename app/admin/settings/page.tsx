@@ -26,6 +26,9 @@ type Draft = {
   // false until migrations/takeaway.sql adds the column — then the field
   // is hidden and left out of the save so other settings still save.
   has_takeaway_fee: boolean;
+  print_customer_copy: boolean;
+  // false until migrations/customer_copy_setting.sql adds the column.
+  has_customer_copy: boolean;
 };
 
 export default function AdminSettingsPage() {
@@ -54,6 +57,8 @@ export default function AdminSettingsPage() {
         round_to_5_sen: s.round_to_5_sen,
         takeaway_drink_fee: Number(s.takeaway_drink_fee ?? 0).toFixed(2),
         has_takeaway_fee: s.takeaway_drink_fee !== undefined,
+        print_customer_copy: s.print_customer_copy ?? false,
+        has_customer_copy: s.print_customer_copy !== undefined,
       });
     });
   }, []);
@@ -84,6 +89,7 @@ export default function AdminSettingsPage() {
       ...(draft.has_takeaway_fee
         ? { takeaway_drink_fee: Math.min(20, Math.max(0, Math.round((Number(draft.takeaway_drink_fee) || 0) * 100) / 100)) }
         : {}),
+      ...(draft.has_customer_copy ? { print_customer_copy: draft.print_customer_copy } : {}),
       updated_at: new Date().toISOString(),
     };
     const { error } = await supabase.from('shop_settings').update(patch).eq('id', 1);
@@ -288,6 +294,25 @@ export default function AdminSettingsPage() {
           </div>
         </section>
       </div>
+
+      {draft.has_customer_copy && (
+        <section className="mt-6 bg-white rounded-3xl p-6 border border-[var(--ink-200)]" style={{ boxShadow: 'var(--shadow-sm)' }}>
+          <h2 className="text-lg font-bold text-[var(--ink-900)] mb-5">Printing</h2>
+          <label className="flex items-center gap-2 mb-2 text-sm text-[var(--ink-800)] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={draft.print_customer_copy}
+              onChange={(e) => setDraft({ ...draft, print_customer_copy: e.target.checked })}
+              className="w-4 h-4 accent-[var(--brand-600)]"
+            />
+            Print customer copy when an order is sent
+          </label>
+          <p className="text-xs text-[var(--ink-400)]">
+            The &ldquo;CUSTOMER COPY / 顧客聯&rdquo; slip at the cashier printer, listing what was ordered. Off saves paper.
+            Kitchen and bar tickets, Print bill and receipts are not affected. Every change here is saved in Order logs.
+          </p>
+        </section>
+      )}
 
       <PaymentQrSection url={qrUrl} onChange={setQrUrl} />
 

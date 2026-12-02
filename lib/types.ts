@@ -249,6 +249,8 @@ export type ShopSettings = {
   // RM added to each drink packed to take away (cup / bag).  0 = no charge.
   // Column added by migrations/takeaway.sql.
   takeaway_drink_fee?: number;
+  // Undefined until migrations/customer_copy_setting.sql runs.
+  print_customer_copy?: boolean;
   updated_at: string;
 };
 
