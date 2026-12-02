@@ -3,6 +3,7 @@
 // what the printer will emit before putting paper in it.
 //
 //   node printer-service/bin/preview.js receipt
+//   node printer-service/bin/preview.js bill     (unpaid bill for checking)
 //   node printer-service/bin/preview.js kitchen
 //   node printer-service/bin/preview.js bar
 //   node printer-service/bin/preview.js restock
@@ -76,6 +77,27 @@ function previewReceipt() {
   }));
 }
 
+function previewBill() {
+  return render(receipt.build({
+    shop: { name: 'FUHAO DIMSUM', addressLines: ['123 Jalan Contoh'] },
+    order: { ...ORDER, code: 'D-012' },
+    items: [
+      { qty: 2, name: 'Har Gow 虾饺', priceAtTime: 9.80 },
+      { qty: 1, name: 'Chee Cheong Fun 肠粉', priceAtTime: 7.50, options: 'Prawn 虾 (+RM1.00)' },
+      { qty: 1, name: 'Packaging (+RM0.20)', priceAtTime: 0.20 },
+    ],
+    totals: { subtotal: 27.30, tax: 1.64, taxPct: 6, total: 28.94 },
+    payment: {},
+    footer: {},
+    tz: TZ,
+    now: FIXED_NOW,
+    isReprint: true,
+    isBill: true,
+    paidSoFar: 10,
+    cashTotal: 18.95,
+  }));
+}
+
 function previewKitchen() {
   return render(kitchen.build({
     order: ORDER,
@@ -135,13 +157,14 @@ function banner(title) {
 const which = (process.argv[2] || 'all').toLowerCase();
 const parts = [];
 if (which === 'receipt' || which === 'all') parts.push(banner('RECEIPT') + previewReceipt());
+if (which === 'bill'    || which === 'all') parts.push(banner('BILL (NOT PAID)') + previewBill());
 if (which === 'kitchen' || which === 'all') parts.push(banner('KITCHEN TICKET') + previewKitchen());
 if (which === 'bar'     || which === 'all') parts.push(banner('BAR TICKET')     + previewBar());
 if (which === 'restock' || which === 'all') parts.push(banner('RESTOCK SLIP')   + previewRestock());
 if (which === 'test'    || which === 'all') parts.push(banner('PRINTER TEST')   + previewTest());
 
 if (parts.length === 0) {
-  console.error(`usage: node printer-service/bin/preview.js [receipt|kitchen|bar|restock|test|all]`);
+  console.error(`usage: node printer-service/bin/preview.js [receipt|bill|kitchen|bar|restock|test|all]`);
   process.exit(2);
 }
 console.log(parts.join('\n'));
