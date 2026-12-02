@@ -15,11 +15,11 @@
 --  Untick it to go back to normal.  Default is off for every item, so nothing
 --  changes until someone ticks it.
 --
---  Also: "Add to order only" on Take Order (all staff).  For food that was
+--  Also: "Add to Order" on Take Order (all staff).  For food that was
 --  already served, staff add the items to the bill without any ticket:
 --  no station ticket, no customer copy, not on the kitchen screens, no VOID
 --  slip if removed later.  The lines are marked
---  order_items.added_without_kitchen and Logs shows an "Added, no kitchen"
+--  order_items.added_without_kitchen and Logs shows an "Add to Order"
 --  row with the items and who did it.
 --
 --  The choice is saved on each order line when the order is sent
@@ -41,7 +41,7 @@ alter table public.menu_items
 alter table public.order_items
   add column if not exists skip_kitchen_print boolean not null default false;
 
--- Lines added with "Add to order only" (food already served).
+-- Lines added with "Add to Order" (food already served).
 alter table public.order_items
   add column if not exists added_without_kitchen boolean not null default false;
 
@@ -224,7 +224,7 @@ begin
 
     -- NEW: read from the menu item in the database (not from the app), so the
     -- setting works the same from every POS screen.  Custom items always print.
-    -- NEW: "Add to order only" line (food already served).  Any staff.
+    -- NEW: "Add to Order" line (food already served).  Any staff.
     v_add_only := coalesce((v_item->>'add_only')::boolean, false);
 
     v_skip_print := v_add_only;
@@ -286,7 +286,7 @@ begin
       );
     end if;
 
-    -- NEW: lines added with "Add to order only" are logged, not printed.
+    -- NEW: lines added with "Add to Order" are logged, not printed.
     if v_add_only then
       v_add_only_list := v_add_only_list || jsonb_build_object(
         'item_id', v_inserted_id,
@@ -313,7 +313,7 @@ begin
 
   v_order := public.fuhao_recompute_order(v_order_id);
 
-  -- NEW: no customer copy when every line was "Add to order only".
+  -- NEW: no customer copy when every line was "Add to Order".
   if array_length(v_all_ids, 1) > 0 and v_any_sent then
     insert into public.print_jobs (order_id, station, kind, payload)
     values (v_order_id, 'cashier', 'order_summary', jsonb_build_object('item_ids', to_jsonb(v_all_ids)));

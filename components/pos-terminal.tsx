@@ -102,7 +102,7 @@ export default function POSTerminal({
   // null = still checking.
   const [takeawayReady, setTakeawayReady] = useState<boolean | null>(null);
   // Has migrations/skip_kitchen_print.sql been run?  Until then the
-  // "Add to order only" button stays hidden (the database would still print).
+  // "Add to Order" button stays hidden (the database would still print).
   const [addOnlyReady, setAddOnlyReady] = useState(false);
   const [existing, setExisting] = useState<ExistingOrder | null>(null);
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -171,7 +171,7 @@ export default function POSTerminal({
     };
   }, []);
 
-  // "Add to order only" needs order_items.added_without_kitchen.
+  // "Add to Order" needs order_items.added_without_kitchen.
   useEffect(() => {
     let mounted = true;
     supabase
@@ -449,7 +449,7 @@ export default function POSTerminal({
   // kitchen printer.  Routing of each line to kitchen / bar / cashier is
   // decided inside the RPC against the public.category_station_routing
   // table (seeded by migrations/send_order_rpc.sql).
-  // addOnly = "Add to order only": the items go on the bill but no ticket
+  // addOnly = "Add to Order": the items go on the bill but no ticket
   // prints anywhere (the food was already served).
   async function sendOrder(addOnly = false) {
     if (cart.length === 0 || sending) return;
@@ -496,7 +496,7 @@ export default function POSTerminal({
         // Only sent when set, so dine-in orders work the same on a
         // database that hasn't had the take away update yet.
         ...(mode === 'takeaway' || l.takeaway ? { takeaway: true } : {}),
-        // Only sent for "Add to order only" (migrations/skip_kitchen_print.sql).
+        // Only sent for "Add to Order" (migrations/skip_kitchen_print.sql).
         ...(addOnly ? { add_only: true } : {}),
       }));
 
@@ -554,7 +554,7 @@ export default function POSTerminal({
 
       setCart([]);
       if (addOnly) {
-        setFlash(`✓ Added to ${code}${mode === 'dine_in' ? ` · Table ${tableNo}` : ''} · no kitchen ticket`);
+        setFlash(`✓ Add to Order: ${code}${mode === 'dine_in' ? ` · Table ${tableNo}` : ''} (not printed)`);
         if (mode === 'takeaway') {
           setTakeawayOrderId(null);
           setCustomerName('');
@@ -564,7 +564,7 @@ export default function POSTerminal({
       } else if (mode === 'takeaway') {
         setFlash(
           wasExisting
-            ? `✓ Added to Take away ${code}`
+            ? `✓ Sent to Kitchen: Take away ${code}`
             : `✓ Take away ${code} sent to kitchen. Give the customer number ${code}.`
         );
         // Ready for the next customer.
@@ -573,7 +573,7 @@ export default function POSTerminal({
         setCustomerPhone('');
         setTimeout(() => setFlash(null), 6000);
       } else {
-        setFlash(wasExisting ? `✓ Added to ${code} · Table ${tableNo}` : `✓ ${code} · Table ${tableNo} sent to kitchen`);
+        setFlash(`✓ Sent to Kitchen: ${code} · Table ${tableNo}`);
         setTimeout(() => setFlash(null), 2600);
       }
     } finally {
@@ -1384,9 +1384,7 @@ function CartPanel({
           >
             {sending
               ? 'Sending…'
-              : existing
-              ? `Add ${newCount} to Kitchen  ·  RM ${breakdown.total.toFixed(2)}`
-              : `Send ${newCount} to Kitchen  ·  RM ${breakdown.total.toFixed(2)}`}
+              : `Send to Kitchen (${newCount})  ·  RM ${breakdown.total.toFixed(2)}`}
           </button>
         )}
 
@@ -1395,10 +1393,9 @@ function CartPanel({
           <button
             onClick={onAddOnly}
             disabled={sending}
-            className="mt-2 w-full py-3 rounded-2xl text-sm font-bold border-2 border-[var(--ink-200)] text-[var(--ink-700)] bg-white hover:bg-[var(--cream-100)] transition disabled:opacity-60"
+            className="mt-2 w-full py-3.5 rounded-2xl text-base font-bold border-2 border-[var(--ink-200)] text-[var(--ink-700)] bg-white hover:bg-[var(--cream-100)] transition disabled:opacity-60"
           >
-            Add to order only · no kitchen ticket
-            <span className="block text-[11px] font-normal text-[var(--ink-400)]">For food already served. Nothing prints.</span>
+            Add to Order
           </button>
         )}
 

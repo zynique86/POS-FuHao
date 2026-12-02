@@ -157,7 +157,7 @@ const BADGES: Record<OrderLogAction, Badge> = {
   remove_item: { label: '✕ Item removed', ...RED },
   change_table: { label: '🔀 Table change', ...GOLD },
   custom_item: { label: '✎ Custom item', ...GREEN },
-  add_no_kitchen: { label: '＋ Added, no kitchen', ...GOLD },
+  add_no_kitchen: { label: '＋ Add to Order (not printed)', ...GOLD },
   discount: { label: '％ Discount', ...GREEN },
   refund: { label: '↩ Refund', ...RED },
   reprint: { label: '🖨 Reprint', ...GOLD },
