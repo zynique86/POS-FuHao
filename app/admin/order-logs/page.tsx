@@ -253,7 +253,12 @@ function LogRow({ log, order }: { log: OrderLog; order?: Order }) {
       <p className="text-sm text-[var(--ink-900)] font-semibold">
         {order ? `Order ${orderCode(order)}` : `Order #${log.order_id ?? '—'}`}
         {log.action === 'change_table' ? (
-          <span className="text-[var(--ink-500)] font-normal"> · Table {from} → {to}</span>
+          <span className="text-[var(--ink-500)] font-normal">
+            {' '}· Table {from} → {to}
+            {log.details?.merged === true && typeof log.details?.into_code === 'string' && (
+              <> · combined into {String(log.details.into_code)}</>
+            )}
+          </span>
         ) : (
           <span className="text-[var(--ink-500)] font-normal">
             {log.table_number != null

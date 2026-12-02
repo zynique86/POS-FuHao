@@ -29,7 +29,7 @@ import {
   type Payment,
   type PayMethod,
 } from '@/lib/types';
-import { removeOrder, changeTable } from '@/lib/order-actions';
+import { removeOrder, changeTable, mergeOrders } from '@/lib/order-actions';
 import { sizeFromOptions } from '@/lib/modifiers';
 import { isTakeaway, orderCode, orderLabel, orderShortLabel, takeawayNumber } from '@/lib/order-type';
 import { businessDayStartISO, businessTodayISO } from '@/lib/datetime';
@@ -73,6 +73,7 @@ type Screen =
   | { kind: 'refund'; orderId: number }
   | { kind: 'discount'; orderId: number }
   | { kind: 'changeTable'; orderId: number }
+  | { kind: 'combine'; orderId: number; otherId: number }
   | { kind: 'removeOrder'; orderId: number }
   | { kind: 'openShift' }
   | { kind: 'closeShift' }
@@ -276,6 +277,15 @@ export default function CashierPage() {
         paidToday.find((o) => o.id === (screen as { orderId: number }).orderId) ??
         null;
 
+  // Other unpaid bills on the same table (should be none; two bills on one
+  // table happen when an order was sent to the wrong table and moved).
+  function sameTableAs(o: Order): Order[] {
+    if (isTakeaway(o) || o.table_number == null) return [];
+    return orders.filter(
+      (x) => x.id !== o.id && !isTakeaway(x) && x.table_number === o.table_number
+    );
+  }
+
   return (
     <main className={ADMIN_MAIN}>
       <header className="flex flex-wrap items-end justify-between gap-3 mb-6">
@@ -318,6 +328,7 @@ export default function CashierPage() {
                   <UnpaidCard
                     key={o.id}
                     order={o}
+                    sharedTable={sameTableAs(o).length}
                     onOpen={() => setScreen({ kind: 'menu', orderId: o.id })}
                   />
                 ))}
@@ -380,12 +391,34 @@ export default function CashierPage() {
           onDiscount={() => setScreen({ kind: 'discount', orderId: activeOrder.id })}
           onChangeTable={() => setScreen({ kind: 'changeTable', orderId: activeOrder.id })}
           onRemoveOrder={() => setScreen({ kind: 'removeOrder', orderId: activeOrder.id })}
+          sameTable={activeOrder.paid_at ? [] : sameTableAs(activeOrder)}
+          onCombine={(otherId) => setScreen({ kind: 'combine', orderId: activeOrder.id, otherId })}
         />
       )}
+
+      {activeOrder && screen.kind === 'combine' && (() => {
+        const other = orders.find((o) => o.id === screen.otherId);
+        if (!other) return null;
+        // The newer bill folds into the older one, so the first order
+        // number (the one the table was given first) stays.
+        const [from, into] =
+          new Date(activeOrder.created_at).getTime() >= new Date(other.created_at).getTime()
+            ? [activeOrder, other]
+            : [other, activeOrder];
+        return (
+          <CombineModal
+            from={from}
+            into={into}
+            onCancel={() => setScreen({ kind: 'menu', orderId: activeOrder.id })}
+            onDone={(keptId) => setScreen({ kind: 'menu', orderId: keptId })}
+          />
+        );
+      })()}
 
       {activeOrder && screen.kind === 'changeTable' && (
         <ChangeTableModal
           order={activeOrder}
+          openOrders={orders}
           onCancel={() => setScreen({ kind: 'menu', orderId: activeOrder.id })}
           onDone={() => setScreen({ kind: 'closed' })}
         />
@@ -916,10 +949,12 @@ function RefundModal({
 
 function ChangeTableModal({
   order,
+  openOrders,
   onCancel,
   onDone,
 }: {
   order: Order;
+  openOrders: Order[];
   onCancel: () => void;
   onDone: () => void;
 }) {
@@ -927,6 +962,14 @@ function ChangeTableModal({
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  // The bill already open on the typed table: moving there combines into it
+  // (the database picks the oldest one if there are several).
+  const typed = Number(newTable);
+  const occupant =
+    Number.isFinite(typed) && typed >= 1 && typed !== order.table_number
+      ? openOrders.find((o) => o.id !== order.id && !isTakeaway(o) && o.table_number === typed) ?? null
+      : null;
 
   async function confirm() {
     const to = Number(newTable);
@@ -974,6 +1017,18 @@ function ChangeTableModal({
         />
       </F>
 
+      {occupant && (
+        <div className="bg-[var(--gold-400)]/15 border border-[var(--gold-400)]/40 text-[var(--ink-800)] p-3 rounded-xl mb-4 text-sm">
+          <p className="font-bold">
+            Table {typed} already has {orderCode(occupant)} open · RM {Number(occupant.total).toFixed(2)}
+          </p>
+          <p className="mt-1">
+            {orderCode(order)} will be combined into {orderCode(occupant)}: one bill for the table.
+            Items already sent to the kitchen are not printed again.
+          </p>
+        </div>
+      )}
+
       {err && (
         <div className="bg-[var(--brand-50)] border border-[var(--brand-100)] text-[var(--brand-700)] p-2 rounded-xl mb-4 text-sm">
           {err}
@@ -983,7 +1038,82 @@ function ChangeTableModal({
       <div className="grid grid-cols-2 gap-2">
         <SecondaryBtn onClick={onCancel} disabled={busy}>Cancel</SecondaryBtn>
         <PrimaryBtn onClick={confirm} disabled={busy}>
-          {busy ? 'Moving…' : 'Move order'}
+          {busy ? 'Moving…' : occupant ? 'Move & combine' : 'Move order'}
+        </PrimaryBtn>
+      </div>
+    </ModalShell>
+  );
+}
+
+// ─── combine bills modal ──────────────────────────────────────────────────
+
+function CombineModal({
+  from,
+  into,
+  onCancel,
+  onDone,
+}: {
+  from: Order;
+  into: Order;
+  onCancel: () => void;
+  onDone: (keptId: number) => void;
+}) {
+  const [reason, setReason] = useState('Two bills on the same table');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const fromCount = from.items.filter((i) => !i.voided_at).length;
+
+  async function confirm() {
+    setBusy(true);
+    try {
+      const res = await mergeOrders(from.id, into.id, reason);
+      onDone(res.order_id);
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : 'Could not combine the bills');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ModalShell onClose={onCancel} title="Combine bills" sub={`Table ${into.table_number}`}>
+      <div className="flex items-center justify-center gap-4 mb-4">
+        <div className="text-center">
+          <p className="text-[10px] uppercase tracking-widest text-[var(--ink-500)] font-semibold">Move</p>
+          <p className="text-2xl font-bold font-mono text-[var(--ink-900)]">{orderCode(from)}</p>
+          <p className="text-xs text-[var(--ink-500)]">
+            {fromCount} item{fromCount === 1 ? '' : 's'} · RM {Number(from.total).toFixed(2)}
+          </p>
+        </div>
+        <span className="text-2xl text-[var(--ink-400)]">→</span>
+        <div className="text-center">
+          <p className="text-[10px] uppercase tracking-widest text-[var(--ink-500)] font-semibold">Into</p>
+          <p className="text-2xl font-bold font-mono text-[var(--brand-700)]">{orderCode(into)}</p>
+          <p className="text-xs text-[var(--ink-500)]">RM {Number(into.total).toFixed(2)}</p>
+        </div>
+      </div>
+      <p className="text-sm text-[var(--ink-600)] mb-4">
+        All items move to {orderCode(into)} and the table gets one bill. {orderCode(from)} is
+        closed. Items already sent to the kitchen are not printed again.
+      </p>
+
+      <F label="Reason">
+        <input
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          className="w-full px-4 py-3 border border-[var(--ink-200)] rounded-xl focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)]"
+        />
+      </F>
+
+      {err && (
+        <div className="bg-[var(--brand-50)] border border-[var(--brand-100)] text-[var(--brand-700)] p-2 rounded-xl mb-4 text-sm">
+          {err}
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-2">
+        <SecondaryBtn onClick={onCancel} disabled={busy}>Cancel</SecondaryBtn>
+        <PrimaryBtn onClick={confirm} disabled={busy}>
+          {busy ? 'Combining…' : 'Combine bills'}
         </PrimaryBtn>
       </div>
     </ModalShell>
@@ -1108,7 +1238,15 @@ function EmptyState() {
 
 // ─── unpaid card ──────────────────────────────────────────────────────────
 
-function UnpaidCard({ order, onOpen }: { order: Order; onOpen: () => void }) {
+function UnpaidCard({
+  order,
+  onOpen,
+  sharedTable = 0,
+}: {
+  order: Order;
+  onOpen: () => void;
+  sharedTable?: number;
+}) {
   const active = order.items.filter((i) => !i.voided_at);
   const paidSoFar = order.payments.reduce((s, p) => s + Number(p.amount), 0);
   const remaining = Math.max(0, Number(order.total) - paidSoFar);
@@ -1154,6 +1292,11 @@ function UnpaidCard({ order, onOpen }: { order: Order; onOpen: () => void }) {
           RM {(partial ? remaining : Number(order.total)).toFixed(2)}
         </span>
       </div>
+      {sharedTable > 0 && (
+        <p className="mt-2 text-[10px] text-[var(--gold-600)] font-semibold uppercase tracking-wider">
+          ⚠ {sharedTable + 1} bills on this table · tap to combine
+        </p>
+      )}
       {partial && (
         <p className="mt-2 text-[10px] text-[var(--gold-600)] font-semibold uppercase tracking-wider">
           Split in progress · RM {paidSoFar.toFixed(2)} paid
@@ -1197,8 +1340,12 @@ function OrderMenuModal({
   onDiscount,
   onChangeTable,
   onRemoveOrder,
+  sameTable = [],
+  onCombine,
 }: {
   order: Order;
+  sameTable?: Order[];
+  onCombine?: (otherId: number) => void;
   onClose: () => void;
   onPayFull: (amount: number) => void;
   onSplit: () => void;
@@ -1233,6 +1380,24 @@ function OrderMenuModal({
       title={orderLabel(order)}
       sub={isTakeaway(order) && order.customer_phone ? `📞 ${order.customer_phone}` : undefined}
     >
+      {sameTable.map((o) => (
+        <div
+          key={o.id}
+          className="flex items-center gap-3 bg-[var(--gold-400)]/15 border border-[var(--gold-400)]/40 rounded-xl p-3 mb-4 text-sm"
+        >
+          <span className="flex-1 text-[var(--ink-800)]">
+            <b>Table {order.table_number}</b> also has {orderCode(o)} open · RM {Number(o.total).toFixed(2)}
+          </span>
+          {onCombine && (
+            <button
+              onClick={() => onCombine(o.id)}
+              className="shrink-0 px-3 py-2 rounded-xl bg-[var(--brand-600)] text-white font-bold text-xs hover:bg-[var(--brand-700)]"
+            >
+              Combine bills
+            </button>
+          )}
+        </div>
+      ))}
       <ul className="space-y-1 mb-4 text-sm max-h-64 overflow-y-auto -mx-1 px-1">
         {order.items.map((i) => {
           const voided = !!i.voided_at;
