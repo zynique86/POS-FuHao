@@ -362,6 +362,20 @@ export default function CashierPage() {
             });
             setScreen({ kind: 'closed' });
           }}
+          onPrintBill={async () => {
+            // Bill for the customer to check before paying.  Only queues a
+            // print job: the order, its payments and the kitchen are not
+            // touched.  The printer service prints any receipt job for an
+            // unpaid order as "BILL - NOT PAID", and the database logs it in
+            // Order Logs as "Reprinted bill (not paid yet)" (reprint: true).
+            const { error } = await supabase.from('print_jobs').insert({
+              order_id: activeOrder.id,
+              kind: 'receipt',
+              station: 'cashier',
+              payload: { reprint: true, bill: true },
+            });
+            return error ? error.message : null;
+          }}
           onRefund={() => setScreen({ kind: 'refund', orderId: activeOrder.id })}
           onDiscount={() => setScreen({ kind: 'discount', orderId: activeOrder.id })}
           onChangeTable={() => setScreen({ kind: 'changeTable', orderId: activeOrder.id })}
@@ -1178,6 +1192,7 @@ function OrderMenuModal({
   onSplit,
   onVoidItem,
   onReprint,
+  onPrintBill,
   onRefund,
   onDiscount,
   onChangeTable,
@@ -1189,12 +1204,26 @@ function OrderMenuModal({
   onSplit: () => void;
   onVoidItem: (itemId: number) => void;
   onReprint: () => void;
+  onPrintBill: () => Promise<string | null>;
   onRefund: () => void;
   onDiscount: () => void;
   onChangeTable: () => void;
   onRemoveOrder: () => void;
 }) {
   const isPaid = !!order.paid_at;
+  const [billState, setBillState] = useState<
+    { kind: 'idle' } | { kind: 'busy' } | { kind: 'sent' } | { kind: 'error'; message: string }
+  >({ kind: 'idle' });
+  async function printBill() {
+    if (billState.kind === 'busy') return;
+    setBillState({ kind: 'busy' });
+    try {
+      const err = await onPrintBill();
+      setBillState(err ? { kind: 'error', message: err } : { kind: 'sent' });
+    } catch (e) {
+      setBillState({ kind: 'error', message: e instanceof Error ? e.message : String(e) });
+    }
+  }
   const paidSoFar = order.payments.reduce((s, p) => s + Number(p.amount), 0);
   const remaining = Math.max(0, Number(order.total) - paidSoFar);
 
@@ -1277,6 +1306,18 @@ function OrderMenuModal({
           <PrimaryBtn onClick={() => onPayFull(remaining)}>
             Pay RM {remaining.toFixed(2)}
           </PrimaryBtn>
+          <SecondaryBtn onClick={printBill} disabled={billState.kind === 'busy'}>
+            {billState.kind === 'busy'
+              ? 'Sending bill…'
+              : billState.kind === 'sent'
+                ? '✓ Bill sent to printer · print again'
+                : '🧾 Print bill'}
+          </SecondaryBtn>
+          {billState.kind === 'error' && (
+            <p className="text-center text-xs font-semibold text-[var(--brand-700)] bg-[var(--brand-50)] py-2 px-3 rounded-xl">
+              Bill not sent: {billState.message}
+            </p>
+          )}
           <div className="grid grid-cols-3 gap-2">
             <SecondaryBtn onClick={onDiscount}>
               {Number(order.discount) > 0 ? 'Edit discount' : 'Discount'}

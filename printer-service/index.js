@@ -421,6 +421,10 @@ async function handleReceipt(job, station) {
   const discount = Number(order.discount) || 0;
   const total = Number(order.total) || 0;
   const isReprint = !!(order.paid_at && job.payload?.reprint);
+  // An order that is not fully paid prints the same as the receipt but
+  // without the receipt number and payment lines (cashier's "Print bill"),
+  // so an unpaid order never comes out showing a payment.
+  const isBill = !order.paid_at;
 
   const method = order.payment_method || ((pays && pays[0]) ? pays[0].method : 'cash');
   const lastPay = (pays || []).filter((p) => Number(p.amount) > 0).slice(-1)[0];
@@ -475,10 +479,12 @@ async function handleReceipt(job, station) {
     tz: BUSINESS_TZ,
     now: new Date(),
     isReprint,
+    isBill,
   });
 
-  await driverFor(station).printLayout(entries, isReprint ? 'receipt (reprint)' : 'receipt');
-  console.log(`🖨️  Receipt printed for order #${order.id}${isReprint ? ' (reprint)' : ''}`);
+  const what = isBill ? 'bill (not paid)' : isReprint ? 'receipt (reprint)' : 'receipt';
+  await driverFor(station).printLayout(entries, what);
+  console.log(`🖨️  ${isBill ? 'Bill (not paid)' : 'Receipt'} printed for order #${order.id}${isReprint && !isBill ? ' (reprint)' : ''}`);
 }
 
 async function handleVoid(job, station) {

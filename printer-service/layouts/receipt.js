@@ -79,6 +79,10 @@ function build(data) {
     tz = DEFAULT_TZ,
     now = new Date(),
     isReprint = false,
+    // Printed before payment (cashier's "Print bill" button) so the customer
+    // can check it.  Looks the same as the receipt, but leaves out the
+    // receipt number and every payment line, because nothing is paid yet.
+    isBill = false,
   } = data || {};
 
   const out = [];
@@ -115,7 +119,7 @@ function build(data) {
   // "Order Type:" is the mockup wording, but 24-char receipt# + the full
   // label pushes past WIDTH on 80mm; abbreviate to "Order:" so a 4-digit
   // id still fits with margin to spare.
-  out.push(twoCol(`Receipt #: ${rcpt}`, `Order: ${order.code || orderType}`, WIDTH));
+  out.push(twoCol(isBill ? '' : `Receipt #: ${rcpt}`, `Order: ${order.code || orderType}`, WIDTH));
   out.push(twoCol(`Server: ${server}`, order.takeaway ? (order.type === 'PHONE ORDER' ? 'Phone order' : 'Take away') : `Table: ${table}`, WIDTH));
   if (order.takeaway && hasText(order.customer)) out.push(`Customer: ${order.customer}`);
   out.push({ rule: '-' });
@@ -162,7 +166,9 @@ function build(data) {
   out.push({ feed: 1 });
 
   // --- Payment block (left-aligned) ---------------------------------------
-  if (Array.isArray(payment.splits) && payment.splits.length > 1) {
+  if (isBill) {
+    // No payment lines on a bill printed before payment.
+  } else if (Array.isArray(payment.splits) && payment.splits.length > 1) {
     // Split bill: one row per payment (method + amount applied), then the
     // cash handed over in total and the change given back.
     out.push('Payments:');
@@ -180,7 +186,7 @@ function build(data) {
     // Wrap long card detail lines so they never clip at the right margin.
     for (const l of wrap(label, WIDTH)) out.push(l);
   }
-  if (!(Array.isArray(payment.splits) && payment.splits.length > 1)) {
+  if (!isBill && !(Array.isArray(payment.splits) && payment.splits.length > 1)) {
     if (payment.amountPaid != null) out.push(payLine('Amount Paid', payment.amountPaid));
     if (payment.changeDue != null)  out.push(payLine('Change Due', payment.changeDue));
   }
