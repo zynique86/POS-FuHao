@@ -93,6 +93,9 @@ export default function StationDisplay({
           ...o,
           items: ((itemRows ?? []) as OrderItem[])
             .filter((i) => i.order_id === o.id && !i.voided_at)
+            // "No kitchen ticket" lines are sold and billed but not prepared
+            // from a ticket, so they stay off the station screens too.
+            .filter((i) => !i.skip_kitchen_print)
             .filter((i) => {
               // Custom lines have no menu item: follow the category they
               // were rung up under (same rule send_order() prints by).

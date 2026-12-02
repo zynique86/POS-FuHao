@@ -47,6 +47,7 @@ type Draft = {
   options_available: ItemModifier[];
   portion_sizes: SizeDraft[]; // empty = one price, no size choice
   sold_by_piece: boolean; // POS counter picks pieces; add-ons once per bowl
+  skip_kitchen_print: boolean; // sold and billed, but no station ticket / KDS
   category: string;
   is_available: boolean;
   temporarily_disabled: boolean;
@@ -62,6 +63,7 @@ const EMPTY: Draft = {
   options_available: [],
   portion_sizes: [],
   sold_by_piece: false,
+  skip_kitchen_print: false,
   category: 'Dim Sum',
   is_available: true,
   temporarily_disabled: false,
@@ -84,6 +86,8 @@ export default function AdminMenuPage() {
   const hasSizesColumn = items.some((i) => 'portion_sizes' in i);
   // True once migrations/sold_by_piece.sql has added menu_items.sold_by_piece.
   const hasPieceColumn = items.some((i) => 'sold_by_piece' in i);
+  // True once migrations/skip_kitchen_print.sql has added menu_items.skip_kitchen_print.
+  const hasSkipPrintColumn = items.some((i) => 'skip_kitchen_print' in i);
   // Reorder mode: the category being reordered and its items, top to bottom.
   const [reorder, setReorder] = useState<{ category: string; list: MenuItem[] } | null>(null);
   const [savingOrder, setSavingOrder] = useState(false);
@@ -170,6 +174,7 @@ export default function AdminMenuPage() {
       options_available: Array.isArray(item.options_available) ? item.options_available : [],
       portion_sizes: portionSizes(item).map((sz) => ({ label: sz.label, label_zh: sz.label_zh, price: sz.price.toFixed(2) })),
       sold_by_piece: item.sold_by_piece === true,
+      skip_kitchen_print: item.skip_kitchen_print === true,
       category: item.category || 'Other',
       is_available: item.is_available !== false,
       temporarily_disabled: item.temporarily_disabled === true,
@@ -252,6 +257,8 @@ export default function AdminMenuPage() {
       ...(hasSizesColumn ? { portion_sizes: sizes } : {}),
       // Only sent once migrations/sold_by_piece.sql has added the column.
       ...(hasPieceColumn ? { sold_by_piece: draft.sold_by_piece } : {}),
+      // Only sent once migrations/skip_kitchen_print.sql has added the column.
+      ...(hasSkipPrintColumn ? { skip_kitchen_print: draft.skip_kitchen_print } : {}),
       image_url: draft.image_url.trim() || null,
       options_available: mods,
       category: draft.category.trim() || 'Other',
@@ -506,6 +513,16 @@ export default function AdminMenuPage() {
                       )}
                     </div>
                     {(() => {
+                      if (item.skip_kitchen_print) {
+                        return (
+                          <div
+                            className="text-[10px] px-2 py-1 rounded-lg font-bold uppercase tracking-widest bg-[var(--ink-100)] text-[var(--ink-500)]"
+                            title="Sold and billed, but not printed on any kitchen or bar ticket"
+                          >
+                            🚫 No ticket
+                          </div>
+                        );
+                      }
                       const meta = STATION_META[stationForCategory(item.category)];
                       return (
                         <div
@@ -760,6 +777,24 @@ export default function AdminMenuPage() {
                   {hasPieceColumn
                     ? `On the POS the counter picks pieces for one bowl, and add-ons are charged once. E.g. 4 pcs × RM ${(Number(draft.price) || 0).toFixed(2)} + RM 1.00 add-on = RM ${((Number(draft.price) || 0) * 4 + 1).toFixed(2)}.`
                     : 'Needs the sold_by_piece database update before it can be used.'}
+                </span>
+              </span>
+            </label>
+
+            <label className={`flex items-start gap-3 p-3 rounded-xl border border-[var(--ink-200)] ${hasSkipPrintColumn ? 'cursor-pointer' : 'opacity-60'}`}>
+              <input
+                type="checkbox"
+                checked={draft.skip_kitchen_print}
+                disabled={!hasSkipPrintColumn}
+                onChange={(e) => setDraft({ ...draft, skip_kitchen_print: e.target.checked })}
+                className="mt-1 w-5 h-5"
+              />
+              <span>
+                <span className="block font-semibold text-sm text-[var(--ink-800)]">No kitchen ticket</span>
+                <span className="block text-xs text-[var(--ink-400)]">
+                  {hasSkipPrintColumn
+                    ? 'Still added to the order, bill and receipt, but not printed on any kitchen or bar ticket and not shown on the kitchen screens.'
+                    : 'Needs the skip_kitchen_print database update before it can be used.'}
                 </span>
               </span>
             </label>
