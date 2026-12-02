@@ -8,7 +8,8 @@ export type Shift = {
   business_date: string;
   opened_at: string;
   opened_by: string | null;
-  opening_float: number;
+  // Null for staff: they can't see the drawer money.
+  opening_float: number | null;
   closed_at: string | null;
   closed_by: string | null;
   closing_count: number | null;
@@ -25,28 +26,39 @@ export type Shift = {
 // Fetch the shift that is still open, whatever day it was opened.  A late
 // shift opened at 6 PM stays the open shift after midnight until someone
 // closes it (it used to vanish at 12 AM because it was looked up by date).
+//
+// Goes through current_shift() (migrations/hide_drawer_from_staff.sql):
+// admins get the whole row, staff get no money (opening_float is null).
 export async function fetchOpenShift(): Promise<Shift | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase.rpc('current_shift');
+  if (!error) return (data as Shift | null) ?? null;
+  if (!rpcMissing(error)) throw toError(error, 'Could not load the shift');
+  // Database not updated yet: the old direct read.
+  const { data: rows } = await supabase
     .from('shift_opens')
     .select('*')
     .is('closed_at', null)
     .order('opened_at', { ascending: false })
     .limit(1);
-  return (data?.[0] as Shift) ?? null;
+  return (rows?.[0] as Shift) ?? null;
 }
 
-export async function openShift(openingFloat: number, openedBy: string): Promise<Shift | null> {
-  const { data, error } = await supabase
+export async function openShift(openingFloat: number, openedBy: string): Promise<void> {
+  const { error } = await supabase.rpc('open_shift', { p_float: openingFloat });
+  if (!error) return;
+  if (!rpcMissing(error)) throw error;
+  const { error: e2 } = await supabase
     .from('shift_opens')
     .insert({
       business_date: businessTodayISO(),
       opening_float: openingFloat,
       opened_by: openedBy,
-    })
-    .select()
-    .single();
-  if (error) throw error;
-  return data as Shift;
+    });
+  if (e2) throw e2;
+}
+
+function rpcMissing(e: { code?: string; message?: string }): boolean {
+  return e.code === 'PGRST202' || e.code === '42883' || /could not find the function/i.test(e.message ?? '');
 }
 
 // Every shift opened on a business date, oldest first (Z-Report).
@@ -102,16 +114,24 @@ export async function fetchShiftSummary(shiftId: number): Promise<ShiftSummary> 
   };
 }
 
-// Close the shift.  The database fills in cash sales, refunds, pay outs,
-// expected and variance itself at the moment of closing, so the numbers
-// can't drift from what the screen showed a few seconds earlier.
+// Close the shift with the counted cash.  The database fills in cash sales,
+// refunds, pay outs, expected and variance itself at the moment of closing,
+// so the numbers can't drift from what the screen showed a few seconds
+// earlier.  Staff never get the numbers back (blind count).
 export async function closeShift(
   shiftId: number,
   closingCount: number,
   closedBy: string,
   notes?: string
-): Promise<Shift> {
-  const { data, error } = await supabase
+): Promise<void> {
+  const { error } = await supabase.rpc('close_shift', {
+    p_shift_id: shiftId,
+    p_count: closingCount,
+    p_notes: notes ?? null,
+  });
+  if (!error) return;
+  if (!rpcMissing(error)) throw toError(error, 'Failed to close shift');
+  const { data, error: e2 } = await supabase
     .from('shift_opens')
     .update({
       closed_at: new Date().toISOString(),
@@ -121,11 +141,10 @@ export async function closeShift(
     })
     .eq('id', shiftId)
     .is('closed_at', null)
-    .select()
+    .select('id')
     .maybeSingle();
-  if (error) throw toError(error, 'Failed to close shift');
+  if (e2) throw toError(e2, 'Failed to close shift');
   if (!data) throw new Error('This shift was already closed on another device.');
-  return data as Shift;
 }
 
 // Admin only: fix a wrong opening float.  Needs a reason; logged in Order

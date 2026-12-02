@@ -257,19 +257,28 @@ export default function CashierPage() {
   const summary = shift && summaryRaw?.shift_id === shift.id ? summaryRaw : null;
   const [summaryTick, setSummaryTick] = useState(0);
   const refreshSummary = () => setSummaryTick((t) => t + 1);
+  // Admins only: staff can't see the drawer money (the database refuses
+  // shift_cash_summary for them too, migrations/hide_drawer_from_staff.sql).
   useEffect(() => {
-    if (!shift) return;
+    if (!shift || !me.admin) return;
     let cancelled = false;
     fetchShiftSummary(shift.id)
       .then((v) => { if (!cancelled) setSummary(v); })
       .catch((e) => console.error('shift summary failed:', e));
     return () => { cancelled = true; };
-  }, [shift, payments, summaryTick]);
+  }, [shift, payments, summaryTick, me.admin]);
   useEffect(() => {
-    if (!shift) return;
+    if (!shift || !me.admin) return;
     const t = setInterval(refreshSummary, 30_000);
     return () => clearInterval(t);
-  }, [shift]);
+  }, [shift, me.admin]);
+  // Staff don't get live shift changes (the shift table is admin-only), so
+  // check every 30 s whether a shift was opened or closed on another device.
+  useEffect(() => {
+    if (me.admin) return;
+    const t = setInterval(refreshShift, 30_000);
+    return () => clearInterval(t);
+  }, [me.admin]);
 
   const activeOrder =
     screen.kind === 'closed'
@@ -308,6 +317,7 @@ export default function CashierPage() {
       <ShiftBanner
         shift={shift}
         summary={summary}
+        admin={me.admin}
         onOpen={() => setScreen({ kind: 'openShift' })}
         onClose={() => setScreen({ kind: 'closeShift' })}
         onPayOut={() => setScreen({ kind: 'payOut' })}
@@ -522,7 +532,7 @@ export default function CashierPage() {
         <CloseShiftModal
           shift={shift}
           summary={summary}
-          canCorrectFloat={me.admin}
+          admin={me.admin}
           onCorrectFloat={() => setScreen({ kind: 'correctFloat' })}
           onCancel={() => setScreen({ kind: 'closed' })}
           onDone={async () => {
@@ -573,12 +583,14 @@ export default function CashierPage() {
 function ShiftBanner({
   shift,
   summary,
+  admin,
   onOpen,
   onClose,
   onPayOut,
 }: {
   shift: Shift | null;
   summary: ShiftSummary | null;
+  admin: boolean;
   onOpen: () => void;
   onClose: () => void;
   onPayOut: () => void;
@@ -614,6 +626,39 @@ function ShiftBanner({
     );
   }
 
+  const buttons = (
+    <>
+      <button
+        onClick={onPayOut}
+        className="bg-white hover:bg-[var(--cream-100)] border border-[var(--ink-200)] text-[var(--ink-800)] font-bold px-4 py-2.5 rounded-xl text-sm"
+      >
+        💵 Pay out
+      </button>
+      <button
+        onClick={onClose}
+        className="bg-[var(--ink-800)] hover:bg-[var(--ink-900)] text-white font-bold px-4 py-2.5 rounded-xl text-sm"
+      >
+        Close shift
+      </button>
+    </>
+  );
+
+  // Staff: no money on screen, only that a shift is open.
+  if (!admin) {
+    return (
+      <div
+        className="mb-6 rounded-2xl p-4 md:p-5 flex flex-wrap items-center justify-between gap-3"
+        style={{
+          background: 'linear-gradient(135deg, var(--brand-50), var(--cream-100))',
+          border: '1px solid var(--brand-100)',
+        }}
+      >
+        <BannerStat label="Shift opened" value={timeOf(shift.opened_at)} sub={shift.opened_by ? `by ${shift.opened_by}` : undefined} />
+        <div className="flex flex-wrap justify-end gap-2">{buttons}</div>
+      </div>
+    );
+  }
+
   const cashIn = summary ? summary.cash_sales - summary.cash_refunds : null;
 
   return (
@@ -640,20 +685,7 @@ function ShiftBanner({
         mono
       />
       <BannerStat label="Expected in drawer" value={summary ? rm(summary.expected) : '…'} mono strong />
-      <div className="col-span-2 md:col-span-5 flex flex-wrap justify-end gap-2">
-        <button
-          onClick={onPayOut}
-          className="bg-white hover:bg-[var(--cream-100)] border border-[var(--ink-200)] text-[var(--ink-800)] font-bold px-4 py-2.5 rounded-xl text-sm"
-        >
-          💵 Pay out
-        </button>
-        <button
-          onClick={onClose}
-          className="bg-[var(--ink-800)] hover:bg-[var(--ink-900)] text-white font-bold px-4 py-2.5 rounded-xl text-sm"
-        >
-          Close shift
-        </button>
-      </div>
+      <div className="col-span-2 md:col-span-5 flex flex-wrap justify-end gap-2">{buttons}</div>
     </div>
   );
 }
@@ -745,14 +777,15 @@ function OpenShiftModal({ onCancel, onDone }: { onCancel: () => void; onDone: ()
 function CloseShiftModal({
   shift,
   summary,
-  canCorrectFloat,
+  admin,
   onCorrectFloat,
   onCancel,
   onDone,
 }: {
   shift: Shift;
   summary: ShiftSummary | null;
-  canCorrectFloat: boolean;
+  // Staff count blind: no breakdown, no expected, no short/over.
+  admin: boolean;
   onCorrectFloat: () => void;
   onCancel: () => void;
   onDone: () => void;
@@ -765,7 +798,7 @@ function CloseShiftModal({
   // the second press closes anyway.
   const [confirmBig, setConfirmBig] = useState(false);
 
-  const expected = summary?.expected ?? null;
+  const expected = admin ? summary?.expected ?? null : null;
   const counted = Number(count) || 0;
   const variance = count && expected != null ? Math.round((counted - expected) * 100) / 100 : 0;
   const big = Math.abs(variance) > BIG_DIFFERENCE;
@@ -773,7 +806,7 @@ function CloseShiftModal({
   async function submit() {
     if (!count) return setErr('Enter the total cash in the drawer');
     if (!Number.isFinite(Number(count)) || Number(count) < 0) return setErr('Enter a valid amount');
-    if (expected == null) return setErr('Still loading the expected total, try again in a moment');
+    if (admin && expected == null) return setErr('Still loading the expected total, try again in a moment');
     if (big && !confirmBig) {
       setErr(null);
       setConfirmBig(true);
@@ -798,16 +831,19 @@ function CloseShiftModal({
       title="Close shift"
       sub={`Opened ${timeOf(shift.opened_at)}${shift.opened_by ? ` by ${shift.opened_by}` : ''}`}
     >
-      <div className="bg-[var(--cream-100)] rounded-2xl p-4 mb-4">
-        {summary ? (
-          <DrawerBreakdown
-            summary={summary}
-            onCorrectFloat={canCorrectFloat ? onCorrectFloat : undefined}
-          />
-        ) : (
-          <p className="text-sm text-[var(--ink-500)]">Loading the drawer total…</p>
-        )}
-      </div>
+      {admin ? (
+        <div className="bg-[var(--cream-100)] rounded-2xl p-4 mb-4">
+          {summary ? (
+            <DrawerBreakdown summary={summary} onCorrectFloat={onCorrectFloat} />
+          ) : (
+            <p className="text-sm text-[var(--ink-500)]">Loading the drawer total…</p>
+          )}
+        </div>
+      ) : (
+        <div className="bg-[var(--cream-100)] rounded-2xl p-4 mb-4 text-sm text-[var(--ink-600)]">
+          Count the cash and enter the total. An admin checks it against the day&apos;s sales.
+        </div>
+      )}
 
       <F label="Total cash in drawer (including float)">
         <input
@@ -849,7 +885,7 @@ function CloseShiftModal({
           </p>
           <p className="mt-1">
             Please count again, and check that every pay out was entered with the 💵 Pay out button
-            {canCorrectFloat ? ' and that the opening float is right' : ''}.
+            {' '}and that the opening float is right.
             Add a note below to explain it, then press Close anyway.
           </p>
         </div>
@@ -875,7 +911,7 @@ function CloseShiftModal({
         <SecondaryBtn onClick={confirmBig ? () => setConfirmBig(false) : onCancel} disabled={busy}>
           {confirmBig ? 'Recount' : 'Cancel'}
         </SecondaryBtn>
-        <PrimaryBtn onClick={submit} disabled={busy || !summary}>
+        <PrimaryBtn onClick={submit} disabled={busy || (admin && !summary)}>
           {busy ? 'Closing…' : confirmBig ? 'Close anyway' : 'Close shift'}
         </PrimaryBtn>
       </div>
