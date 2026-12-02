@@ -17,8 +17,12 @@ export function useSettings(initial?: ShopSettings): ShopSettings {
     if (!initial) {
       fetchSettings().then(setSettings);
     }
+    // Each hook gets its own channel name. supabase.channel() hands back the
+    // SAME channel for a repeated name, and adding a listener to a channel
+    // that is already subscribed throws — which crashed the Cashier screen
+    // when the QR panel (a second useSettings) opened inside the pay modal.
     const channel = supabase
-      .channel('shop_settings')
+      .channel(`shop_settings:${Math.random().toString(36).slice(2)}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'shop_settings' },
