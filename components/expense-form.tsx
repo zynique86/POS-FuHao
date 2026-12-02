@@ -11,7 +11,7 @@
 // (migrations/drawer_pay_outs.sql).
 
 import { useEffect, useRef, useState } from 'react';
-import { insertExpense } from '@/lib/expenses';
+import { insertExpense, updateExpense } from '@/lib/expenses';
 import {
   Field,
   PrimaryBtn,
@@ -20,7 +20,7 @@ import {
   inputBase,
   FileUpload,
 } from '@/components/ui';
-import type { ExpenseKind, PayMethod } from '@/lib/types';
+import type { Expense, ExpenseKind, PayMethod } from '@/lib/types';
 import { EXPENSE_LABELS, PAY_METHOD_LABELS } from '@/lib/types';
 import { supabase } from '@/lib/supabase';
 import { newRequestKey } from '@/lib/request-key';
@@ -52,8 +52,20 @@ export function extractMessage(e: unknown, fallback = 'Something went wrong'): s
 //              category picker since there are no tabs.
 //   'optional' Admin page: a tick box, usable only when a shift is open and
 //              the date is today.
+//
+// editing: an existing entry to correct (Admin page).  The form is filled
+// from it and Save updates it.  Whether it was paid from the drawer can't be
+// changed here (delete it and add it again instead), and a drawer pay out
+// whose shift is already closed keeps its amount, because that shift's cash
+// count and Z report are final.  Every change is written to the Activity Log
+// with before and after by the expenses_audit trigger.
+function numStr(n: number | null | undefined): string {
+  return n == null ? '' : String(Number(n));
+}
+
 export function ExpenseForm({
   kind: kindProp, date, actorEmail, onSaved, drawer, shiftOpen, isToday, onCancel,
+  editing = null, shiftClosed = false,
 }: {
   kind: ExpenseKind;
   date: string;
@@ -63,27 +75,33 @@ export function ExpenseForm({
   shiftOpen: boolean;
   isToday: boolean;
   onCancel?: () => void;
+  editing?: Expense | null;
+  shiftClosed?: boolean;
 }) {
   const locked = drawer === 'locked';
-  const [pickedKind, setPickedKind]   = useState<ExpenseKind>(kindProp);
-  const kind = locked ? pickedKind : kindProp;
+  const isEdit = !!editing;
+  const showKindPicker = locked || isEdit;
+  const [pickedKind, setPickedKind]   = useState<ExpenseKind>(editing?.kind ?? kindProp);
+  const kind = showKindPicker ? pickedKind : kindProp;
   const canUseDrawer = shiftOpen && isToday;
   const [fromDrawer, setFromDrawer]   = useState<boolean>(locked);
-  const paidFromDrawer = locked || (fromDrawer && canUseDrawer);
+  const paidFromDrawer = editing ? !!editing.paid_from_drawer : locked || (fromDrawer && canUseDrawer);
+  // A closed shift's pay out keeps its amount (its cash count is final).
+  const amountLocked = isEdit && !!editing?.paid_from_drawer && shiftClosed;
   // One key per pay out the user means to save, so a double tap or a retry
   // after Wi-Fi drops saves it once.  Renewed after each successful save.
   const requestKey = useRef<string>(newRequestKey());
-  const [amount, setAmount]           = useState<string>('');
-  const [description, setDescription] = useState<string>('');
-  const [supplier, setSupplier]       = useState<string>('');
-  const [payMethod, setPayMethod]     = useState<PayMethod>('cash');
-  const [note, setNote]               = useState<string>('');
+  const [amount, setAmount]           = useState<string>(editing ? Number(editing.amount).toFixed(2) : '');
+  const [description, setDescription] = useState<string>(editing?.description ?? '');
+  const [supplier, setSupplier]       = useState<string>(editing?.supplier ?? '');
+  const [payMethod, setPayMethod]     = useState<PayMethod>((editing?.payment_method as PayMethod) ?? 'cash');
+  const [note, setNote]               = useState<string>(editing?.note ?? '');
   // Wages-specific — just a plain text name field now, no staff dropdown.
-  const [staffName, setStaffName]     = useState<string>('');
-  const [hours, setHours]             = useState<string>('');
-  const [normalWage, setNormalWage]   = useState<string>('');
-  const [otAmount, setOtAmount]       = useState<string>('');
-  const [otherAmount, setOtherAmount] = useState<string>('');
+  const [staffName, setStaffName]     = useState<string>(editing?.staff_name ?? '');
+  const [hours, setHours]             = useState<string>(numStr(editing?.hours));
+  const [normalWage, setNormalWage]   = useState<string>(numStr(editing?.normal_wage));
+  const [otAmount, setOtAmount]       = useState<string>(numStr(editing?.ot_amount));
+  const [otherAmount, setOtherAmount] = useState<string>(numStr(editing?.other_amount));
   // Receipt upload
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
 
@@ -92,14 +110,15 @@ export function ExpenseForm({
 
   // For wages, keep the amount in sync with the sum of the parts so the
   // owner can see the total wage as they type each component.
+  // When editing an old wage entry saved without the parts, leave its
+  // amount alone (and typeable) instead of blanking it.
+  const wagePartsTotal =
+    (Number(normalWage) || 0) + (Number(otAmount) || 0) + (Number(otherAmount) || 0);
+  const amountFromParts = kind === 'wages' && !amountLocked && (!isEdit || wagePartsTotal > 0);
   useEffect(() => {
-    if (kind !== 'wages') return;
-    const total =
-      (Number(normalWage) || 0) +
-      (Number(otAmount)   || 0) +
-      (Number(otherAmount) || 0);
-    setAmount(total ? total.toFixed(2) : '');
-  }, [kind, normalWage, otAmount, otherAmount]);
+    if (!amountFromParts) return;
+    setAmount(wagePartsTotal ? wagePartsTotal.toFixed(2) : '');
+  }, [amountFromParts, wagePartsTotal]);
 
   function reset() {
     setAmount('');
@@ -145,11 +164,31 @@ export function ExpenseForm({
       // For wages, require a name
       if (kind === 'wages' && !staffName.trim()) throw new Error('Enter a staff name');
 
-      if (paidFromDrawer && !shiftOpen) {
+      if (paidFromDrawer && !shiftOpen && !isEdit) {
         throw new Error('No shift is open. Open a shift on the Cashier screen first.');
       }
       if (paidFromDrawer && kind !== 'wages' && !description.trim() && !supplier.trim()) {
         throw new Error('Say what the money is for');
+      }
+
+      if (editing) {
+        const newReceipt = await uploadReceipt();
+        await updateExpense(editing.id, {
+          kind,
+          ...(amountLocked ? {} : { amount: Math.round(amt * 100) / 100 }),
+          payment_method: paidFromDrawer ? 'cash' : payMethod,
+          description: description.trim() || null,
+          supplier: kind === 'purchase' ? supplier.trim() || null : null,
+          staff_name: kind === 'wages' ? staffName.trim() : null,
+          hours: kind === 'wages' && hours ? Number(hours) : null,
+          normal_wage: kind === 'wages' && normalWage ? Number(normalWage) : null,
+          ot_amount: kind === 'wages' && otAmount ? Number(otAmount) : null,
+          other_amount: kind === 'wages' && otherAmount ? Number(otherAmount) : null,
+          note: note.trim() || null,
+          receipt_url: newReceipt ?? editing.receipt_url,
+        });
+        await onSaved();
+        return;
       }
 
       const receiptUrl = await uploadReceipt();
@@ -205,7 +244,7 @@ export function ExpenseForm({
     <form onSubmit={onSubmit}>
       {err && <ErrorBanner>{err}</ErrorBanner>}
 
-      {locked && (
+      {showKindPicker && (
         <Field label="Category">
           <div className="grid grid-cols-3 gap-2">
             {EXPENSE_KINDS.map((k) => (
@@ -329,13 +368,27 @@ export function ExpenseForm({
           type="number" step="0.01" min={0}
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
-          className={inputBase}
-          readOnly={kind === 'wages'}
+          className={`${inputBase} ${amountLocked ? 'opacity-60' : ''}`}
+          readOnly={amountFromParts || amountLocked}
           required
         />
       </Field>
+      {amountLocked && (
+        <p className="text-xs text-[var(--ink-500)] -mt-2 mb-3">
+          This pay out&apos;s shift is closed, so its amount can&apos;t change. Fix the other details here.
+        </p>
+      )}
 
-      {!locked && (
+      {isEdit ? (
+        <p className="text-xs text-[var(--ink-500)] mb-3">
+          {paidFromDrawer
+            ? amountLocked
+              ? '💵 Paid from drawer (cash).'
+              : '💵 Paid from drawer (cash). Changing the amount changes the expected cash for this shift.'
+            : 'Not paid from the drawer.'}
+          {' '}To change this, delete the entry and add it again.
+        </p>
+      ) : !locked && (
         <label
           className={`flex items-start gap-3 rounded-xl border p-3 mb-3 ${
             canUseDrawer
@@ -363,7 +416,7 @@ export function ExpenseForm({
         </label>
       )}
 
-      {paidFromDrawer ? (
+      {paidFromDrawer ? (!isEdit &&
         <p className="text-xs text-[var(--ink-500)] mb-3">
           Paid in cash from the drawer, dated today, and linked to the open shift.
         </p>
@@ -393,8 +446,8 @@ export function ExpenseForm({
       </Field>
 
       <FileUpload
-        label="Receipt photo"
-        hint="Optional — JPG/PNG/PDF, max 8 MB"
+        label={editing?.receipt_url ? 'Replace receipt photo' : 'Receipt photo'}
+        hint={editing?.receipt_url ? 'Optional — leave empty to keep the current receipt' : 'Optional — JPG/PNG/PDF, max 8 MB'}
         accept="image/*,application/pdf"
         file={receiptFile}
         onChange={setReceiptFile}
@@ -407,7 +460,7 @@ export function ExpenseForm({
           ? <SecondaryBtn onClick={onCancel} disabled={busy}>Cancel</SecondaryBtn>
           : <SecondaryBtn onClick={reset}>Clear</SecondaryBtn>}
         <PrimaryBtn type="submit" disabled={busy}>
-          {busy ? 'Saving…' : paidFromDrawer ? 'Pay out' : 'Save'}
+          {busy ? 'Saving…' : isEdit ? 'Save changes' : paidFromDrawer ? 'Pay out' : 'Save'}
         </PrimaryBtn>
       </div>
     </form>
