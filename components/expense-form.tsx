@@ -84,8 +84,16 @@ export function ExpenseForm({
   const [pickedKind, setPickedKind]   = useState<ExpenseKind>(editing?.kind ?? kindProp);
   const kind = showKindPicker ? pickedKind : kindProp;
   const canUseDrawer = shiftOpen && isToday;
-  const [fromDrawer, setFromDrawer]   = useState<boolean>(locked);
-  const paidFromDrawer = editing ? !!editing.paid_from_drawer : locked || (fromDrawer && canUseDrawer);
+  const wasDrawer = !!editing?.paid_from_drawer;
+  // Ticking "Paid from drawer" while editing: a pay out from the open shift
+  // can be unticked (it stops coming off the expected cash); a normal entry
+  // can be ticked only if it is dated today and a shift is open (the
+  // expenses_drawer trigger links it to that shift).  A pay out from a
+  // closed shift stays as it is.  It is the same row either way, so nothing
+  // can be counted twice.
+  const canToggleDrawer = isEdit ? (wasDrawer ? !shiftClosed : canUseDrawer) : canUseDrawer;
+  const [fromDrawer, setFromDrawer]   = useState<boolean>(locked || wasDrawer);
+  const paidFromDrawer = locked || (isEdit ? fromDrawer : fromDrawer && canUseDrawer);
   // A closed shift's pay out keeps its amount (its cash count is final).
   const amountLocked = isEdit && !!editing?.paid_from_drawer && shiftClosed;
   // One key per pay out the user means to save, so a double tap or a retry
@@ -177,6 +185,7 @@ export function ExpenseForm({
           kind,
           ...(amountLocked ? {} : { amount: Math.round(amt * 100) / 100 }),
           payment_method: paidFromDrawer ? 'cash' : payMethod,
+          ...(paidFromDrawer !== wasDrawer ? { paid_from_drawer: paidFromDrawer } : {}),
           description: description.trim() || null,
           supplier: kind === 'purchase' ? supplier.trim() || null : null,
           staff_name: kind === 'wages' ? staffName.trim() : null,
@@ -379,19 +388,10 @@ export function ExpenseForm({
         </p>
       )}
 
-      {isEdit ? (
-        <p className="text-xs text-[var(--ink-500)] mb-3">
-          {paidFromDrawer
-            ? amountLocked
-              ? '💵 Paid from drawer (cash).'
-              : '💵 Paid from drawer (cash). Changing the amount changes the expected cash for this shift.'
-            : 'Not paid from the drawer.'}
-          {' '}To change this, delete the entry and add it again.
-        </p>
-      ) : !locked && (
+      {!locked && (
         <label
           className={`flex items-start gap-3 rounded-xl border p-3 mb-3 ${
-            canUseDrawer
+            canToggleDrawer
               ? 'border-[var(--ink-200)] bg-white cursor-pointer'
               : 'border-[var(--ink-100)] bg-[var(--cream-100)] opacity-70'
           }`}
@@ -400,13 +400,21 @@ export function ExpenseForm({
             type="checkbox"
             className="mt-1 w-5 h-5 accent-[var(--brand-600)]"
             checked={paidFromDrawer}
-            disabled={!canUseDrawer}
+            disabled={!canToggleDrawer}
             onChange={(e) => setFromDrawer(e.target.checked)}
           />
           <span>
             <span className="block font-semibold text-[var(--ink-900)]">💵 Paid from drawer</span>
             <span className="block text-xs text-[var(--ink-500)]">
-              {canUseDrawer
+              {isEdit && wasDrawer && shiftClosed
+                ? "This pay out's shift is closed, so this can't change."
+                : isEdit && wasDrawer && !paidFromDrawer
+                ? 'Unticked: this RM amount will no longer come off the expected cash in the drawer.'
+                : isEdit && wasDrawer
+                ? 'Comes off the expected cash for this shift. Untick if it was not taken from the drawer.'
+                : isEdit && paidFromDrawer
+                ? 'Ticked: this amount will come off the expected cash for the open shift.'
+                : canUseDrawer
                 ? 'Cash taken out of the till during this shift. It comes off the expected cash when the shift closes.'
                 : !isToday
                 ? 'Only for today. Switch the date back to today to pay out from the drawer.'

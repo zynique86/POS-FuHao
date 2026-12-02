@@ -48,12 +48,14 @@ export async function insertExpense(row: Omit<Expense, 'id' | 'created_at'>) {
   return data as Expense;
 }
 
-// Fields an admin may correct on an existing entry.  Whether it was paid
-// from the drawer, its date and its shift are not edited here: the
-// expenses_drawer trigger keeps a pay out on the shift it came from.
+// Fields an admin may correct on an existing entry.  The date and shift
+// are not edited here: the expenses_drawer trigger keeps a pay out on the
+// shift it came from, links a newly ticked one to the open shift (today
+// only), and clears the shift when paid_from_drawer is unticked.
 export type ExpenseEdit = Partial<Pick<Expense,
   'kind' | 'amount' | 'payment_method' | 'description' | 'supplier' | 'staff_name' |
-  'hours' | 'normal_wage' | 'ot_amount' | 'other_amount' | 'note' | 'receipt_url'>>;
+  'hours' | 'normal_wage' | 'ot_amount' | 'other_amount' | 'note' | 'receipt_url' |
+  'paid_from_drawer'>>;
 
 export async function updateExpense(id: number, patch: ExpenseEdit) {
   // .select() so a row hidden by RLS (not an admin) comes back as an error
