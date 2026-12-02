@@ -68,6 +68,7 @@ type Screen =
   | { kind: 'closed' }
   | { kind: 'menu'; orderId: number }
   | { kind: 'pay'; orderId: number; amount: number; label?: string }
+  | { kind: 'askReceipt'; orderId: number; title: string; sub: string; change: number }
   | { kind: 'split'; orderId: number }
   | { kind: 'void'; orderId: number; itemId: number }
   | { kind: 'refund'; orderId: number }
@@ -365,11 +366,23 @@ export default function CashierPage() {
             setScreen({ kind: 'void', orderId: activeOrder.id, itemId })
           }
           onReprint={async () => {
+            // If the cashier said No at "Print receipt?", no receipt has
+            // printed for this order yet: print it as a normal receipt (no
+            // REPRINT banner, not logged as a reprint).  Bills printed before
+            // payment (payload.bill) don't count as a receipt.
+            const { data: prev } = await supabase
+              .from('print_jobs')
+              .select('payload')
+              .eq('order_id', activeOrder.id)
+              .eq('kind', 'receipt');
+            const printedBefore =
+              prev == null ||
+              prev.some((j) => !(j.payload as { bill?: boolean } | null)?.bill);
             await supabase.from('print_jobs').insert({
               order_id: activeOrder.id,
               kind: 'receipt',
               station: 'cashier',
-              payload: { reprint: true },
+              payload: { reprint: printedBefore },
             });
             setScreen({ kind: 'closed' });
           }}
@@ -446,13 +459,25 @@ export default function CashierPage() {
           amount={screen.amount}
           label={screen.label}
           onCancel={() => setScreen({ kind: 'menu', orderId: activeOrder.id })}
-          onDone={async () => {
+          onDone={async (ask) => {
             // Back to the order list with fresh data straight away, rather
             // than waiting on Realtime, so the remaining unpaid orders (and a
             // split bill's outstanding balance) show without a manual refresh.
-            setScreen({ kind: 'closed' });
+            // When the payment closed the bill and no receipt was queued yet,
+            // ask "Print receipt?" first (the payment is already saved).
+            setScreen(ask ? { kind: 'askReceipt', ...ask } : { kind: 'closed' });
             await loadAll();
           }}
+        />
+      )}
+
+      {screen.kind === 'askReceipt' && (
+        <ReceiptPromptModal
+          orderId={screen.orderId}
+          title={screen.title}
+          sub={screen.sub}
+          change={screen.change}
+          onDone={() => setScreen({ kind: 'closed' })}
         />
       )}
 
@@ -1551,7 +1576,9 @@ function PayModal({
   amount: number;
   label?: string;
   onCancel: () => void;
-  onDone: () => void;
+  // ask: set when this payment closed the bill and the receipt still needs
+  // the cashier's Yes / No.
+  onDone: (ask?: { orderId: number; title: string; sub: string; change: number }) => void;
 }) {
   const [method, setMethod] = useState<PayMethod | null>(null);
   const [received, setReceived] = useState('');
@@ -1569,25 +1596,43 @@ function PayModal({
     const receivedNum = method === 'cash' ? Number(received) : amount;
 
     // One atomic RPC: insert the payment, sum it against the order total,
-    // and — if that covers the bill — mark the order paid, give it the next
-    // receipt number and queue the receipt, all under a row lock on the
-    // order. Cash is rounded to 5 sen inside the database.
-    const { error } = await supabase.rpc('record_payment', {
+    // and — if that covers the bill — mark the order paid and give it the
+    // next receipt number, all under a row lock on the order. Cash is
+    // rounded to 5 sen inside the database.  p_print_receipt: false leaves
+    // the receipt out; the cashier is asked "Print receipt?" next.
+    const args = {
       p_order_id: order.id,
       p_method: method,
       p_amount: amount,
       p_received: receivedNum,
       p_change_given: null,
       p_client_ref: requestKey.current,
-    });
-    if (error) {
-      alert('Payment failed: ' + error.message);
+    };
+    let res = await supabase.rpc('record_payment', { ...args, p_print_receipt: false });
+    if (res.error && isMissingPrintArg(res.error)) {
+      // Database not updated yet (ask_print_receipt.sql): the old
+      // record_payment has no p_print_receipt and nothing was saved.  Pay the
+      // old way, which queues the receipt automatically, and skip the question.
+      res = await supabase.rpc('record_payment', args);
+    }
+    if (res.error) {
+      alert('Payment failed: ' + res.error.message);
       setBusy(false);
       return;
     }
 
     setBusy(false);
-    onDone();
+    const result = (res.data ?? {}) as { paid?: boolean; receipt_queued?: boolean; change?: number };
+    if (result.paid && result.receipt_queued === false) {
+      onDone({
+        orderId: order.id,
+        title: orderLabel(order),
+        sub: orderCode(order),
+        change: method === 'cash' ? Number(result.change ?? 0) : 0,
+      });
+    } else {
+      onDone();
+    }
   }
 
   return (
@@ -1682,6 +1727,104 @@ function PayModal({
           ← Change payment method
         </button>
       )}
+    </ModalShell>
+  );
+}
+
+// PostgREST answers PGRST202 when no record_payment takes p_print_receipt,
+// i.e. ask_print_receipt.sql has not been run on the database yet.
+function isMissingPrintArg(error: { code?: string; message?: string }): boolean {
+  return error.code === 'PGRST202' || /p_print_receipt/.test(error.message ?? '');
+}
+
+// ─── print receipt? ─────────────────────────────────────────────────────
+// Shown after a payment closes the bill.  The payment, receipt number and
+// paid status are already saved; this only decides whether the customer
+// receipt prints.  Yes queues the same print job record_payment used to
+// (reprint: false, so it is not logged as a reprint).  No, ✕ or a tap
+// outside prints nothing; "Reprint receipt" on the paid order still works.
+function ReceiptPromptModal({
+  orderId,
+  title,
+  sub,
+  change,
+  onDone,
+}: {
+  orderId: number;
+  title: string;
+  sub: string;
+  change: number;
+  onDone: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function printIt() {
+    if (busy) return;
+    setBusy(true);
+    setErr(null);
+    const { error } = await supabase.from('print_jobs').insert({
+      order_id: orderId,
+      kind: 'receipt',
+      station: 'cashier',
+      payload: { reprint: false },
+    });
+    setBusy(false);
+    if (error) {
+      setErr('Could not send the receipt to the printer: ' + error.message);
+      return;
+    }
+    onDone();
+  }
+
+  return (
+    <ModalShell onClose={() => { if (!busy) onDone(); }} title={title} sub={sub}>
+      <div className="text-center mb-5 py-4 rounded-2xl bg-[var(--jade-100)]">
+        <p className="text-lg font-bold text-[var(--jade-600)]">✓ Payment recorded</p>
+        {change > 0.004 && (
+          <>
+            <p className="text-xs uppercase tracking-widest text-[var(--jade-600)] font-semibold mt-2">
+              Change to return
+            </p>
+            <p className="text-3xl font-bold font-mono text-[var(--jade-600)]">
+              RM {change.toFixed(2)}
+            </p>
+          </>
+        )}
+      </div>
+
+      <p className="text-center text-2xl font-bold text-[var(--ink-900)] mb-4">Print receipt?</p>
+
+      {err && (
+        <p className="mb-3 p-3 rounded-xl text-sm font-semibold text-[var(--brand-700)] bg-[var(--brand-50)]">
+          {err}
+        </p>
+      )}
+
+      <div className="grid grid-cols-2 gap-3">
+        <button
+          onClick={printIt}
+          disabled={busy}
+          autoFocus
+          className="text-white font-bold text-2xl py-7 rounded-2xl transition disabled:opacity-60 focus:outline-none focus:ring-4 focus:ring-[var(--brand-200)]"
+          style={{
+            background: 'linear-gradient(135deg, var(--brand-600), var(--brand-800))',
+            boxShadow: 'var(--shadow-brand)',
+          }}
+        >
+          {busy ? 'Sending…' : err ? '🖨️ Try again' : '🖨️ Yes'}
+        </button>
+        <button
+          onClick={onDone}
+          disabled={busy}
+          className="font-bold text-2xl py-7 rounded-2xl transition disabled:opacity-60 bg-[var(--cream-100)] hover:bg-[var(--cream-200)] text-[var(--ink-800)] border-2 border-[var(--ink-200)]"
+        >
+          No
+        </button>
+      </div>
+      <p className="text-center text-xs text-[var(--ink-400)] mt-3">
+        Pressed No by mistake? Open the order under Paid today and tap Reprint receipt.
+      </p>
     </ModalShell>
   );
 }
