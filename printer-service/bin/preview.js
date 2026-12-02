@@ -3,7 +3,7 @@
 // what the printer will emit before putting paper in it.
 //
 //   node printer-service/bin/preview.js receipt
-//   node printer-service/bin/preview.js bill     (unpaid bill for checking)
+//   node printer-service/bin/preview.js bill     (printed before payment)
 //   node printer-service/bin/preview.js kitchen
 //   node printer-service/bin/preview.js bar
 //   node printer-service/bin/preview.js restock
@@ -91,10 +91,7 @@ function previewBill() {
     footer: {},
     tz: TZ,
     now: FIXED_NOW,
-    isReprint: true,
     isBill: true,
-    paidSoFar: 10,
-    cashTotal: 18.95,
   }));
 }
 

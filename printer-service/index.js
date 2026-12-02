@@ -421,16 +421,10 @@ async function handleReceipt(job, station) {
   const discount = Number(order.discount) || 0;
   const total = Number(order.total) || 0;
   const isReprint = !!(order.paid_at && job.payload?.reprint);
-  // An order that is not fully paid always prints as a BILL - NOT PAID
-  // slip (the cashier's "Print bill" button), never as a receipt, so an
-  // unpaid order can never come out looking paid.
+  // An order that is not fully paid prints the same as the receipt but
+  // without the receipt number and payment lines (cashier's "Print bill"),
+  // so an unpaid order never comes out showing a payment.
   const isBill = !order.paid_at;
-  const paidSoFar = Math.round((pays || [])
-    .filter((p) => p.status == null || p.status === 'succeeded')
-    .reduce((a, p) => a + (Number(p.amount) || 0), 0) * 100) / 100;
-  const balance = Math.max(0, Math.round((total - paidSoFar) * 100) / 100);
-  // Cash pays the balance rounded to 5 sen (same rule as lib/pricing.ts cashDue).
-  const cashTotal = settings.round_to_5_sen ? Math.round(Math.round(balance * 20) / 20 * 100) / 100 : balance;
 
   const method = order.payment_method || ((pays && pays[0]) ? pays[0].method : 'cash');
   const lastPay = (pays || []).filter((p) => Number(p.amount) > 0).slice(-1)[0];
@@ -486,8 +480,6 @@ async function handleReceipt(job, station) {
     now: new Date(),
     isReprint,
     isBill,
-    paidSoFar,
-    cashTotal,
   });
 
   const what = isBill ? 'bill (not paid)' : isReprint ? 'receipt (reprint)' : 'receipt';

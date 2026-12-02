@@ -1311,7 +1311,7 @@ function OrderMenuModal({
               ? 'Sending bill…'
               : billState.kind === 'sent'
                 ? '✓ Bill sent to printer · print again'
-                : '🧾 Print bill (not paid)'}
+                : '🧾 Print bill'}
           </SecondaryBtn>
           {billState.kind === 'error' && (
             <p className="text-center text-xs font-semibold text-[var(--brand-700)] bg-[var(--brand-50)] py-2 px-3 rounded-xl">
