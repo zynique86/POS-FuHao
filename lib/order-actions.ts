@@ -62,28 +62,70 @@ export async function removeOrder(
   if (logErr) console.error('order_logs insert (remove_order) failed:', logErr.message);
 }
 
+export type MoveResult = {
+  /** true when the order was combined into a bill already open on the new table */
+  merged: boolean;
+  /** the order that now holds the items */
+  order_id: number;
+  into_code?: string;
+  from_code?: string;
+};
+
+function rpcMissing(err: { code?: string; message?: string }): boolean {
+  return err.code === 'PGRST202' || /could not find the function/i.test(err.message ?? '');
+}
+
+const NEEDS_UPDATE =
+  'needs the database update (migrations/merge_orders.sql). Ask the admin to run it.';
+
 /**
- * Move an order to a different table number.  Logs who moved it, from/to, why.
+ * Move an order to a different table number.  If that table already has an
+ * open bill, the order is combined into it (one bill, items kept, nothing
+ * reprinted).  One database step: move_order_to_table() in
+ * migrations/merge_orders.sql, which also writes the order log.
  */
 export async function changeTable(
   orderId: number,
   fromTable: number | null,
   toTable: number,
   reason: string
-): Promise<void> {
+): Promise<MoveResult> {
   const trimmed = reason.trim();
   if (!trimmed) throw new Error('A reason is required to change the table.');
   if (!Number.isFinite(toTable) || toTable < 1) {
     throw new Error('Enter a valid table number.');
   }
 
-  const me = await getCurrentUser();
+  const { data, error } = await supabase.rpc('move_order_to_table', {
+    p_order_id: orderId,
+    p_to_table: toTable,
+    p_reason: trimmed,
+  });
+  if (!error) return data as MoveResult;
+  if (!rpcMissing(error)) throw new Error(error.message);
 
-  const { error } = await supabase
+  // Database not updated yet: only a move to a free table is allowed, so a
+  // second bill can never be created on a table.
+  const { data: taken, error: takenErr } = await supabase
+    .from('orders')
+    .select('id')
+    .eq('table_number', toTable)
+    .eq('order_type', 'dine_in')
+    .is('paid_at', null)
+    .in('status', ['open', 'closed'])
+    .neq('id', orderId)
+    .limit(1);
+  if (takenErr) throw takenErr;
+  if (taken && taken.length > 0) {
+    throw new Error(`Table ${toTable} already has an open bill. Combining bills ${NEEDS_UPDATE}`);
+  }
+
+  const me = await getCurrentUser();
+  const { error: upErr } = await supabase
     .from('orders')
     .update({ table_number: toTable })
     .eq('id', orderId);
-  if (error) throw error;
+  if (upErr) throw upErr;
 
   const { error: logErr } = await supabase.from('order_logs').insert({
     order_id: orderId,
@@ -95,6 +137,24 @@ export async function changeTable(
     details: { from_table: fromTable, to_table: toTable },
   });
   if (logErr) console.error('order_logs insert (change_table) failed:', logErr.message);
+  return { merged: false, order_id: orderId };
+}
+
+/**
+ * Combine two open bills on the same table into one: every line of `fromId`
+ * moves to `intoId`, `fromId` is closed as "Combined into …".  Nothing is
+ * reprinted.  See merge_orders() in migrations/merge_orders.sql.
+ */
+export async function mergeOrders(fromId: number, intoId: number, reason: string): Promise<MoveResult> {
+  const { data, error } = await supabase.rpc('merge_orders', {
+    p_from: fromId,
+    p_into: intoId,
+    p_reason: reason.trim() || null,
+  });
+  if (error) {
+    throw new Error(rpcMissing(error) ? `Combining bills ${NEEDS_UPDATE}` : error.message);
+  }
+  return data as MoveResult;
 }
 
 // Removing a single item is one database step now: void_order_item() in
