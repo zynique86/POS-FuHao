@@ -80,8 +80,8 @@ function build(data) {
     now = new Date(),
     isReprint = false,
     // Printed before payment (cashier's "Print bill" button) so the customer
-    // can check it.  Looks the same as the receipt, but leaves out the
-    // receipt number and every payment line, because nothing is paid yet.
+    // can check it.  Looks the same as the receipt, but has no receipt
+    // number, and "NOT PAID YET" instead of the payment lines.
     isBill = false,
   } = data || {};
 
@@ -167,7 +167,10 @@ function build(data) {
 
   // --- Payment block (left-aligned) ---------------------------------------
   if (isBill) {
-    // No payment lines on a bill printed before payment.
+    // Bill printed before payment: where the receipt says how it was paid,
+    // say it is not paid yet, and that the final bill is at the cashier.
+    out.push({ text: 'NOT PAID YET', bold: true });
+    out.push('Preview only - final bill at cashier');
   } else if (Array.isArray(payment.splits) && payment.splits.length > 1) {
     // Split bill: one row per payment (method + amount applied), then the
     // cash handed over in total and the change given back.
