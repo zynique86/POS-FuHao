@@ -22,7 +22,7 @@ const FILTERS: { key: FilterKey; label: string; actions: OrderLogAction[] | null
   {
     key: 'orders',
     label: 'Orders',
-    actions: ['remove_order', 'remove_item', 'change_table', 'custom_item', 'discount', 'refund', 'reprint'],
+    actions: ['remove_order', 'remove_item', 'change_table', 'custom_item', 'add_no_kitchen', 'discount', 'refund', 'reprint'],
   },
   {
     key: 'cash',
@@ -157,6 +157,7 @@ const BADGES: Record<OrderLogAction, Badge> = {
   remove_item: { label: '✕ Item removed', ...RED },
   change_table: { label: '🔀 Table change', ...GOLD },
   custom_item: { label: '✎ Custom item', ...GREEN },
+  add_no_kitchen: { label: '＋ Add to Order (not printed)', ...GOLD },
   discount: { label: '％ Discount', ...GREEN },
   refund: { label: '↩ Refund', ...RED },
   reprint: { label: '🖨 Reprint', ...GOLD },
@@ -280,7 +281,7 @@ function LogRow({ log, order }: { log: OrderLog; order?: Order }) {
       {(log.action === 'discount' || log.action === 'refund' || log.action === 'reprint') && typeof amount === 'number' && (
         <p className="text-sm text-[var(--ink-700)] font-mono">RM {Number(amount).toFixed(2)}</p>
       )}
-      {log.action === 'reprint' ? (
+      {log.action === 'reprint' || log.action === 'add_no_kitchen' ? (
         <p className="text-sm text-[var(--ink-600)] break-words">{log.reason}</p>
       ) : (
         <p className="text-sm text-[var(--ink-600)] break-words">“{log.reason}”</p>

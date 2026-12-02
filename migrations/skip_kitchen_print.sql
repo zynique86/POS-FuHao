@@ -15,12 +15,20 @@
 --  Untick it to go back to normal.  Default is off for every item, so nothing
 --  changes until someone ticks it.
 --
+--  Also: "Add to Order" on Take Order (all staff).  For food that was
+--  already served, staff add the items to the bill without any ticket:
+--  no station ticket, no customer copy, not on the kitchen screens, no VOID
+--  slip if removed later.  The lines are marked
+--  order_items.added_without_kitchen and Logs shows an "Add to Order"
+--  row with the items and who did it.
+--
 --  The choice is saved on each order line when the order is sent
 --  (order_items.skip_kitchen_print), so changing the setting later does not
 --  change lines that were already sent.
 --
---  Changes: two new columns, and send_order(), void_order_item() and the
---  menu change log trigger are replaced.  Each function is today's live
+--  Changes: three new columns, one more allowed Logs action, and
+--  send_order(), void_order_item() and the menu change log trigger are
+--  replaced.  Each function is today's live
 --  version with only the lines marked "NEW" added.
 --
 --  Safe to run more than once.  Run in Supabase -> SQL Editor.
@@ -32,6 +40,20 @@ alter table public.menu_items
 
 alter table public.order_items
   add column if not exists skip_kitchen_print boolean not null default false;
+
+-- Lines added with "Add to Order" (food already served).
+alter table public.order_items
+  add column if not exists added_without_kitchen boolean not null default false;
+
+-- Allow the new Logs action 'add_no_kitchen' (same list as today, plus it).
+alter table public.order_logs drop constraint if exists order_logs_action_check;
+alter table public.order_logs add constraint order_logs_action_check check (action = any (array[
+  'remove_order', 'change_table', 'remove_item', 'custom_item', 'discount',
+  'refund', 'menu_change', 'settings_change', 'shift_open', 'shift_close',
+  'shift_change', 'expense', 'reprint', 'staff_change', 'login', 'logout',
+  'pay_out', 'float_correction',
+  'add_no_kitchen'
+]::text[]));
 
 
 -- ---------------------------------------------------------------------------
@@ -61,6 +83,9 @@ declare
   v_is_custom     boolean;
   v_takeaway      boolean;
   v_skip_print    boolean;   -- NEW
+  v_add_only      boolean;   -- NEW
+  v_any_sent      boolean := false;          -- NEW
+  v_add_only_list jsonb := '[]'::jsonb;      -- NEW
   v_price         numeric;
   v_qty           integer;
   v_station       text;
@@ -199,8 +224,11 @@ begin
 
     -- NEW: read from the menu item in the database (not from the app), so the
     -- setting works the same from every POS screen.  Custom items always print.
-    v_skip_print := false;
-    if v_menu_item_id is not null then
+    -- NEW: "Add to Order" line (food already served).  Any staff.
+    v_add_only := coalesce((v_item->>'add_only')::boolean, false);
+
+    v_skip_print := v_add_only;
+    if v_menu_item_id is not null and not v_add_only then
       select coalesce(mi.skip_kitchen_print, false) into v_skip_print
       from public.menu_items mi where mi.id = v_menu_item_id;
       v_skip_print := coalesce(v_skip_print, false);
@@ -209,7 +237,7 @@ begin
     insert into public.order_items (
       order_id, menu_item_id, name_snapshot, name_zh_snapshot,
       price_at_time, options, note, qty, category, is_custom, takeaway,
-      skip_kitchen_print   -- NEW
+      skip_kitchen_print, added_without_kitchen   -- NEW
     ) values (
       v_order_id,
       v_menu_item_id,
@@ -222,7 +250,8 @@ begin
       v_category,
       v_is_custom,
       v_takeaway,
-      v_skip_print         -- NEW
+      v_skip_print,        -- NEW
+      v_add_only           -- NEW
     )
     returning id, category_id into v_inserted_id, v_category_id;
 
@@ -257,6 +286,18 @@ begin
       );
     end if;
 
+    -- NEW: lines added with "Add to Order" are logged, not printed.
+    if v_add_only then
+      v_add_only_list := v_add_only_list || jsonb_build_object(
+        'item_id', v_inserted_id,
+        'item_name', concat_ws(' ', v_item->>'name_snapshot', nullif(v_item->>'name_zh_snapshot', '')),
+        'qty', v_qty,
+        'price', v_price
+      );
+    else
+      v_any_sent := true;
+    end if;
+
     -- Every line is on the customer copy (order summary) ...
     v_all_ids := array_append(v_all_ids, v_inserted_id);
     -- ... but a "No kitchen ticket" line is left off the station ticket. NEW
@@ -272,9 +313,23 @@ begin
 
   v_order := public.fuhao_recompute_order(v_order_id);
 
-  if array_length(v_all_ids, 1) > 0 then
+  -- NEW: no customer copy when every line was "Add to Order".
+  if array_length(v_all_ids, 1) > 0 and v_any_sent then
     insert into public.print_jobs (order_id, station, kind, payload)
     values (v_order_id, 'cashier', 'order_summary', jsonb_build_object('item_ids', to_jsonb(v_all_ids)));
+  end if;
+
+  -- NEW: one Logs row for the lines added without the kitchen.
+  if jsonb_array_length(v_add_only_list) > 0 then
+    insert into public.order_logs (
+      order_id, table_number, action, reason, actor_email, actor_name, details
+    ) values (
+      v_order_id, v_table, 'add_no_kitchen',
+      (select string_agg((e->>'qty') || '× ' || (e->>'item_name'), ', ')
+         from jsonb_array_elements(v_add_only_list) e),
+      v_actor_email, v_actor_name,
+      jsonb_build_object('items', v_add_only_list, 'order_type', v_type, 'takeaway_no', v_takeaway_no)
+    );
   end if;
 
   -- A station with no lines left gets no ticket at all.

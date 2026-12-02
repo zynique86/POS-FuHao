@@ -171,6 +171,8 @@ export type OrderItem = {
   // was sent (migrations/skip_kitchen_print.sql).  True = not on any station
   // ticket or kitchen display; still on the bill and receipt.
   skip_kitchen_print?: boolean;
+  // Added with "Add to Order" (food already served, nothing printed).
+  added_without_kitchen?: boolean;
 };
 
 export type OrderStatus = 'open' | 'closed' | 'paid' | 'void' | 'refunded';
@@ -318,6 +320,7 @@ export type OrderLogAction =
   | 'change_table'
   | 'remove_item'
   | 'custom_item'
+  | 'add_no_kitchen'    // "Add to Order": items billed, no kitchen ticket
   | 'discount'
   | 'refund'
   | 'menu_change'       // menu item added / price changed / archived (order_id null)

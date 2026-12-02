@@ -101,6 +101,9 @@ export default function POSTerminal({
   // Has the take away database update (migrations/takeaway.sql) been run?
   // null = still checking.
   const [takeawayReady, setTakeawayReady] = useState<boolean | null>(null);
+  // Has migrations/skip_kitchen_print.sql been run?  Until then the
+  // "Add to Order" button stays hidden (the database would still print).
+  const [addOnlyReady, setAddOnlyReady] = useState(false);
   const [existing, setExisting] = useState<ExistingOrder | null>(null);
   const [cart, setCart] = useState<CartLine[]>([]);
   // Category filter for faster ordering — 'all' shows every category.
@@ -165,6 +168,21 @@ export default function POSTerminal({
       .subscribe();
     return () => {
       supabase.removeChannel(channel);
+    };
+  }, []);
+
+  // "Add to Order" needs order_items.added_without_kitchen.
+  useEffect(() => {
+    let mounted = true;
+    supabase
+      .from('order_items')
+      .select('added_without_kitchen')
+      .limit(1)
+      .then(({ error }) => {
+        if (mounted) setAddOnlyReady(!error);
+      });
+    return () => {
+      mounted = false;
     };
   }, []);
 
@@ -431,8 +449,11 @@ export default function POSTerminal({
   // kitchen printer.  Routing of each line to kitchen / bar / cashier is
   // decided inside the RPC against the public.category_station_routing
   // table (seeded by migrations/send_order_rpc.sql).
-  async function sendOrder() {
+  // addOnly = "Add to Order": the items go on the bill but no ticket
+  // prints anywhere (the food was already served).
+  async function sendOrder(addOnly = false) {
     if (cart.length === 0 || sending) return;
+    if (addOnly && !addOnlyReady) return;
     const needsTakeawayDb = mode === 'takeaway' || cart.some((l) => l.takeaway);
     if (needsTakeawayDb && takeawayReady === false) {
       alert(
@@ -475,6 +496,8 @@ export default function POSTerminal({
         // Only sent when set, so dine-in orders work the same on a
         // database that hasn't had the take away update yet.
         ...(mode === 'takeaway' || l.takeaway ? { takeaway: true } : {}),
+        // Only sent for "Add to Order" (migrations/skip_kitchen_print.sql).
+        ...(addOnly ? { add_only: true } : {}),
       }));
 
       const { data, error } = await supabase.rpc('send_order', {
@@ -530,10 +553,18 @@ export default function POSTerminal({
       });
 
       setCart([]);
-      if (mode === 'takeaway') {
+      if (addOnly) {
+        setFlash(`✓ Add to Order: ${code}${mode === 'dine_in' ? ` · Table ${tableNo}` : ''} (not printed)`);
+        if (mode === 'takeaway') {
+          setTakeawayOrderId(null);
+          setCustomerName('');
+          setCustomerPhone('');
+        }
+        setTimeout(() => setFlash(null), 4000);
+      } else if (mode === 'takeaway') {
         setFlash(
           wasExisting
-            ? `✓ Added to Take away ${code}`
+            ? `✓ Sent to Kitchen: Take away ${code}`
             : `✓ Take away ${code} sent to kitchen. Give the customer number ${code}.`
         );
         // Ready for the next customer.
@@ -542,7 +573,7 @@ export default function POSTerminal({
         setCustomerPhone('');
         setTimeout(() => setFlash(null), 6000);
       } else {
-        setFlash(wasExisting ? `✓ Added to ${code} · Table ${tableNo}` : `✓ ${code} · Table ${tableNo} sent to kitchen`);
+        setFlash(`✓ Sent to Kitchen: ${code} · Table ${tableNo}`);
         setTimeout(() => setFlash(null), 2600);
       }
     } finally {
@@ -739,7 +770,8 @@ export default function POSTerminal({
             onRemoveOne={removeOne}
             onAddOne={addOne}
             sending={sending}
-            onSend={sendOrder}
+            onSend={() => sendOrder(false)}
+            onAddOnly={addOnlyReady ? () => sendOrder(true) : null}
             flash={flash}
           />
         </aside>
@@ -1118,6 +1150,7 @@ function CartPanel({
   onAddOne,
   sending,
   onSend,
+  onAddOnly,
   flash,
 }: {
   mode: Mode;
@@ -1136,6 +1169,8 @@ function CartPanel({
   onAddOne: (key: string) => void;
   sending: boolean;
   onSend: () => void;
+  // null = button hidden (database update not run yet).
+  onAddOnly: (() => void) | null;
   flash: string | null;
 }) {
   return (
@@ -1349,9 +1384,18 @@ function CartPanel({
           >
             {sending
               ? 'Sending…'
-              : existing
-              ? `Add ${newCount} to Kitchen  ·  RM ${breakdown.total.toFixed(2)}`
-              : `Send ${newCount} to Kitchen  ·  RM ${breakdown.total.toFixed(2)}`}
+              : `Send to Kitchen (${newCount})  ·  RM ${breakdown.total.toFixed(2)}`}
+          </button>
+        )}
+
+        {/* Add to the bill only: food already served, nothing prints. */}
+        {cart.length > 0 && onAddOnly && (
+          <button
+            onClick={onAddOnly}
+            disabled={sending}
+            className="mt-2 w-full py-3.5 rounded-2xl text-base font-bold border-2 border-[var(--ink-200)] text-[var(--ink-700)] bg-white hover:bg-[var(--cream-100)] transition disabled:opacity-60"
+          >
+            Add to Order
           </button>
         )}
 
