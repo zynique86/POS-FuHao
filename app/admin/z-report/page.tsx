@@ -84,7 +84,7 @@ export default function ZReportPage() {
             .from('payments')
             .select('order_id, method, amount, status')
             .in('order_id', liveIds)
-            .eq('status', 'succeeded')
+            .in('status', ['succeeded', 'refunded']) // partial refunds net off
         : { data: [] };
       setOrders(liveOrders);
       setPayments((paysRes.data ?? []) as PaymentRow[]);

@@ -58,7 +58,8 @@ const PAID_TODAY_LIMIT = 20;
 function refundSplit(order: Order): [string, number][] {
   const m = new Map<string, number>();
   for (const p of order.payments ?? []) {
-    if (p.status !== 'succeeded') continue;
+    // 'refunded' rows are the negative side of earlier partial refunds.
+    if (p.status !== 'succeeded' && p.status !== 'refunded') continue;
     m.set(p.method, (m.get(p.method) ?? 0) + Number(p.amount));
   }
   return [...m.entries()].filter(([, a]) => Math.abs(a) >= 0.005);
@@ -931,29 +932,83 @@ function RefundModal({
   onCancel: () => void;
   onDone: () => void;
 }) {
+  type RefundMode = 'items' | 'amount' | 'all';
+  const [mode, setMode] = useState<RefundMode>('items');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // item id -> how many of that line to give back
+  const [pick, setPick] = useState<Record<number, number>>({});
+  const [amountText, setAmountText] = useState('');
+  const methods = refundSplit(order).filter(([, a]) => a > 0);
+  const [method, setMethod] = useState<string>(
+    methods.find(([m]) => m === order.payment_method)?.[0] ?? methods[0]?.[0] ?? 'cash'
+  );
+  const lines = order.items.filter((i) => !i.voided_at);
+  const left = methods.reduce((s, [, a]) => s + a, 0);
+  const onMethod = methods.find(([m]) => m === method)?.[1] ?? 0;
+
+  const itemsValue = lines.reduce((s, i) => s + (pick[i.id] ?? 0) * Number(i.price_at_time), 0);
+  const typed = Number(amountText);
+  const preview =
+    mode === 'all' ? left : mode === 'items' ? itemsValue : Number.isFinite(typed) ? typed : 0;
+  const rm2 = (n: number) => `RM ${n.toFixed(2)}`;
+
+  function bump(id: number, max: number, d: number) {
+    setPick((p) => {
+      const next = Math.max(0, Math.min(max, (p[id] ?? 0) + d));
+      const out = { ...p };
+      if (next === 0) delete out[id];
+      else out[id] = next;
+      return out;
+    });
+  }
 
   async function confirm() {
     if (!reason.trim()) return setErr('Reason is required');
+    if (mode !== 'all') {
+      if (preview <= 0) {
+        return setErr(mode === 'items' ? 'Pick at least one item' : 'Type the amount to give back');
+      }
+      if (preview > onMethod + 0.001) {
+        return setErr(`Only ${rm2(onMethod)} was paid by ${PAY_METHOD_LABELS[method as PayMethod]?.label ?? method}`);
+      }
+    }
     setBusy(true);
+    setErr(null);
     try {
-      const { data: userRes } = await supabase.auth.getUser();
-      const by = userRes?.user?.email ?? 'staff';
-
-      // One atomic RPC: the order flips to 'refunded' only if it isn't
-      // already (an UPDATE ... WHERE status <> 'refunded'), so a double
-      // click or two tabs refunding the same order can't double-insert the
-      // negative payment — the loser's update matches zero rows and the
-      // function raises instead.
-      const { error } = await supabase.rpc('refund_order', {
-        p_order_id: order.id,
-        p_reason: reason.trim(),
-        p_by: by,
-      });
-      if (error) throw error;
-
+      if (mode === 'all') {
+        const { data: userRes } = await supabase.auth.getUser();
+        const by = userRes?.user?.email ?? 'staff';
+        // One atomic RPC: the order flips to 'refunded' only if it isn't
+        // already, so a double click can't double-insert the negative
+        // payment.
+        const { error } = await supabase.rpc('refund_order', {
+          p_order_id: order.id,
+          p_reason: reason.trim(),
+          p_by: by,
+        });
+        if (error) throw error;
+      } else {
+        // Partial refund (migrations/partial_refund.sql): voids the picked
+        // items or lowers the bill by the typed amount, recomputes the total
+        // and writes one negative payment on the chosen method.
+        const { error } = await supabase.rpc('refund_partial', {
+          p_order_id: order.id,
+          p_items: mode === 'items'
+            ? Object.entries(pick).map(([id, qty]) => ({ item_id: Number(id), qty }))
+            : [],
+          p_amount: mode === 'amount' ? Math.round(typed * 100) / 100 : 0,
+          p_method: method,
+          p_reason: reason.trim(),
+        });
+        if (error) {
+          if (/refund_partial/.test(error.message) && /function|schema cache/i.test(error.message)) {
+            throw new Error('Partial refund needs a one-time database update (migrations/partial_refund.sql). Ask the admin to run it.');
+          }
+          throw error;
+        }
+      }
       onDone();
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message
@@ -965,29 +1020,127 @@ function RefundModal({
     }
   }
 
+  const tabs: { k: RefundMode; label: string }[] = [
+    { k: 'items', label: 'Some items' },
+    { k: 'amount', label: 'Type amount' },
+    { k: 'all', label: 'Whole order' },
+  ];
+
   return (
-    <ModalShell onClose={onCancel} title="Refund order" sub={orderLabel(order)}>
+    <ModalShell onClose={onCancel} title="Refund" sub={orderLabel(order)}>
+      <div role="tablist" className="grid grid-cols-3 gap-1 p-1 mb-4 rounded-2xl bg-[var(--cream-100)]">
+        {tabs.map((t) => (
+          <button
+            key={t.k}
+            role="tab"
+            aria-selected={mode === t.k}
+            onClick={() => { setMode(t.k); setErr(null); }}
+            className={`py-2.5 rounded-xl text-sm font-bold transition ${
+              mode === t.k ? 'bg-white text-[var(--brand-700)] shadow' : 'text-[var(--ink-500)]'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {mode === 'items' && (
+        <ul className="space-y-2 mb-4 max-h-[38vh] overflow-y-auto">
+          {lines.map((i) => {
+            const n = pick[i.id] ?? 0;
+            return (
+              <li
+                key={i.id}
+                className={`flex items-center gap-3 p-3 rounded-2xl border ${
+                  n > 0 ? 'border-[var(--brand-300,var(--brand-200))] bg-[var(--brand-50)]' : 'border-[var(--ink-200)]'
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold truncate">{i.name_snapshot}</p>
+                  <p className="text-xs text-[var(--ink-500)] truncate">
+                    {rm2(Number(i.price_at_time))} × {i.qty}
+                    {i.options ? ` · ${i.options}` : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={() => bump(i.id, i.qty, -1)}
+                    disabled={n === 0}
+                    className="w-9 h-9 rounded-xl border border-[var(--ink-200)] font-bold disabled:opacity-30"
+                    aria-label={`Less ${i.name_snapshot}`}
+                  >
+                    −
+                  </button>
+                  <span className="w-10 text-center font-mono font-bold">{n}/{i.qty}</span>
+                  <button
+                    onClick={() => bump(i.id, i.qty, 1)}
+                    disabled={n >= i.qty}
+                    className="w-9 h-9 rounded-xl border border-[var(--ink-200)] font-bold disabled:opacity-30"
+                    aria-label={`More ${i.name_snapshot}`}
+                  >
+                    +
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {mode === 'amount' && (
+        <F label="Amount to give back (RM)">
+          <input
+            value={amountText}
+            onChange={(e) => setAmountText(e.target.value.replace(/[^0-9.]/g, ''))}
+            inputMode="decimal"
+            placeholder="e.g. 1.00"
+            className="w-full px-4 py-3 text-2xl font-mono border border-[var(--ink-200)] rounded-xl focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)]"
+            autoFocus
+          />
+        </F>
+      )}
+
       <div className="bg-[var(--brand-50)] border border-[var(--brand-100)] rounded-2xl p-4 mb-4 text-center">
         <p className="text-xs uppercase tracking-widest text-[var(--ink-500)] font-semibold">
-          Refunding
+          Give back
         </p>
         <p className="text-4xl font-bold font-mono text-[var(--brand-700)] mt-1">
-          RM {Number(order.total).toFixed(2)}
+          {rm2(Math.max(0, preview))}
         </p>
         <p className="text-xs text-[var(--ink-500)] mt-1">
-          Goes back the way it was paid:{' '}
-          {refundSplit(order).map(([m, a]) => `${PAY_METHOD_LABELS[m as PayMethod]?.label ?? m} RM ${a.toFixed(2)}`).join(' · ') ||
-            (order.payment_method ?? 'cash')}
+          {mode === 'all'
+            ? <>Goes back the way it was paid:{' '}
+                {methods.map(([m, a]) => `${PAY_METHOD_LABELS[m as PayMethod]?.label ?? m} ${rm2(a)}`).join(' · ') ||
+                  (order.payment_method ?? 'cash')}</>
+            : <>Bill {rm2(left)} → {rm2(Math.max(0, left - Math.max(0, preview)))}</>}
         </p>
       </div>
+
+      {mode !== 'all' && methods.length > 1 && (
+        <F label="Give back by">
+          <div className="grid grid-cols-2 gap-2">
+            {methods.map(([m, a]) => (
+              <button
+                key={m}
+                onClick={() => setMethod(m)}
+                className={`py-2.5 rounded-xl border text-sm font-bold ${
+                  method === m ? 'border-[var(--brand-500)] bg-[var(--brand-50)] text-[var(--brand-700)]' : 'border-[var(--ink-200)]'
+                }`}
+              >
+                {PAY_METHOD_LABELS[m as PayMethod]?.label ?? m} · {rm2(a)}
+              </button>
+            ))}
+          </div>
+        </F>
+      )}
 
       <F label="Reason">
         <input
           value={reason}
           onChange={(e) => setReason(e.target.value)}
-          placeholder="e.g. customer allergic reaction, wrong order"
+          placeholder={mode === 'all' ? 'e.g. wrong order' : 'e.g. charged take away by mistake'}
           className="w-full px-4 py-3 border border-[var(--ink-200)] rounded-xl focus:border-[var(--brand-500)] focus:outline-none focus:ring-4 focus:ring-[var(--brand-100)]"
-          autoFocus
+          autoFocus={mode === 'all'}
         />
       </F>
 
@@ -1000,7 +1153,7 @@ function RefundModal({
       <div className="grid grid-cols-2 gap-2">
         <SecondaryBtn onClick={onCancel} disabled={busy}>Cancel</SecondaryBtn>
         <PrimaryBtn onClick={confirm} disabled={busy}>
-          {busy ? 'Refunding…' : 'Confirm refund'}
+          {busy ? 'Refunding…' : `Refund ${rm2(Math.max(0, preview))}`}
         </PrimaryBtn>
       </div>
     </ModalShell>
@@ -1585,7 +1738,7 @@ function OrderMenuModal({
               onClick={onRefund}
               className="w-full font-bold py-3 rounded-2xl transition text-[var(--brand-700)] bg-[var(--brand-50)] hover:bg-[var(--brand-100)] border border-[var(--brand-200)]"
             >
-              ↩ Refund order
+              ↩ Refund
             </button>
           )}
           {order.status === 'refunded' && (
