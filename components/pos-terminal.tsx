@@ -1393,21 +1393,36 @@ function CartPanel({
           </div>
         )}
 
-        {/* Send */}
+        {/* Send — the button says where the order goes (TABLE 5 / TAKE AWAY)
+             in big letters, and take away is a different colour, so a
+             mode mix-up is caught before the ticket prints. */}
         {cart.length > 0 && (
           <button
             onClick={onSend}
             disabled={sending}
-            className="mt-5 w-full text-white font-bold py-4 rounded-2xl text-base transition disabled:opacity-60"
+            className="mt-5 w-full text-white font-bold py-3 rounded-2xl transition disabled:opacity-60"
             style={{
               background:
-                'linear-gradient(135deg, var(--brand-600), var(--brand-800))',
+                mode === 'takeaway'
+                  ? 'linear-gradient(135deg, var(--gold-500), var(--gold-600))'
+                  : 'linear-gradient(135deg, var(--brand-600), var(--brand-800))',
               boxShadow: 'var(--shadow-brand)',
             }}
           >
-            {sending
-              ? 'Sending…'
-              : `Send to Kitchen (${newCount})  ·  RM ${breakdown.total.toFixed(2)}`}
+            {sending ? (
+              <span className="text-base">Sending…</span>
+            ) : (
+              <>
+                <span className="block text-xl tracking-wide">
+                  {mode === 'dine_in'
+                    ? `🍽 TABLE ${tableNo}`
+                    : `🥡 TAKE AWAY${existing ? ` ${orderCode({ ...existing, table_number: null })}` : ''}`}
+                </span>
+                <span className="block text-sm font-semibold text-white/90">
+                  {`Send to Kitchen (${newCount})  ·  RM ${breakdown.total.toFixed(2)}`}
+                </span>
+              </>
+            )}
           </button>
         )}
 
@@ -1418,7 +1433,7 @@ function CartPanel({
             disabled={sending}
             className="mt-2 w-full py-3.5 rounded-2xl text-base font-bold border-2 border-[var(--ink-200)] text-[var(--ink-700)] bg-white hover:bg-[var(--cream-100)] transition disabled:opacity-60"
           >
-            Add to Order
+            {`Add to Order · ${mode === 'dine_in' ? `Table ${tableNo}` : 'Take away'}`}
           </button>
         )}
 
