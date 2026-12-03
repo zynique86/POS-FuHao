@@ -102,7 +102,7 @@ export default function MonthlyReportPage() {
           .from('payments')
           .select('order_id, method, amount')
           .in('order_id', ids)
-          .eq('status', 'succeeded');
+          .in('status', ['succeeded', 'refunded']); // partial refunds net off
         if (pRes.error) throw pRes.error;
         payList = (pRes.data ?? []) as typeof payList;
       }
