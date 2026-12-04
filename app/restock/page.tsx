@@ -170,7 +170,7 @@ export default function RestockPage() {
               {pending.map((r) => (
                 <li
                   key={r.id}
-                  className="rounded-2xl p-3 md:p-4 flex items-start gap-3 bg-[var(--cream-100)] border border-[var(--cream-300)]"
+                  className="rounded-2xl p-3 md:p-4 flex items-center gap-3 bg-[var(--cream-100)] border border-[var(--cream-300)]"
                 >
                   <div className="flex-1 min-w-0">
                     <p className="font-bold text-[var(--ink-900)] leading-tight truncate">
@@ -189,22 +189,22 @@ export default function RestockPage() {
                         {r.note}
                       </p>
                     )}
-                  </div>
-                  <div className="shrink-0 flex flex-col items-stretch gap-2">
-                    <button
-                      onClick={() => markDone(r.id)}
-                      className="text-sm px-4 py-2.5 rounded-lg text-white font-bold"
-                      style={{ background: 'linear-gradient(135deg, var(--jade-500), var(--jade-600))' }}
-                    >
-                      Done ✓
-                    </button>
+                    {/* Kept small: only for a request made by mistake. */}
                     <button
                       onClick={() => cancel(r.id)}
-                      className="text-xs px-3 py-2 rounded-lg bg-white border border-[var(--ink-200)] text-[var(--ink-600)] hover:border-[var(--brand-400)] hover:text-[var(--brand-700)] font-bold"
+                      className="mt-1.5 text-xs text-[var(--ink-500)] underline hover:text-[var(--brand-700)]"
                     >
-                      Cancel
+                      Cancel request
                     </button>
                   </div>
+                  {/* Same Done button as the Bar / Kitchen screens. */}
+                  <button
+                    onClick={() => markDone(r.id)}
+                    className="shrink-0 text-white font-bold px-4 py-3 rounded-xl"
+                    style={{ background: 'linear-gradient(135deg, var(--jade-500), var(--jade-600))' }}
+                  >
+                    Done ✓
+                  </button>
                 </li>
               ))}
             </ul>
