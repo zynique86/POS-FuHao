@@ -13,6 +13,7 @@ import {
   requestRestock,
   listPendingRestock,
   cancelRestock,
+  fulfillRestock,
   fetchRestockItems,
   buildRestockEntries,
   requestEntryKey,
@@ -97,6 +98,15 @@ export default function RestockPage() {
   async function cancel(id: number) {
     if (!confirm('Cancel this restock request?')) return;
     await cancelRestock(id);
+    await loadPending(); // don't wait for the live update
+  }
+
+  // The batch arrived at the front counter: same as Done on the kitchen
+  // screen, so whoever sees it first can clear it.
+  async function markDone(id: number) {
+    const { data: userRes } = await supabase.auth.getUser();
+    await fulfillRestock(id, userRes?.user?.email ?? 'staff');
+    await loadPending(); // don't wait for the live update
   }
 
   function ageOf(iso: string): string {
@@ -160,7 +170,7 @@ export default function RestockPage() {
               {pending.map((r) => (
                 <li
                   key={r.id}
-                  className="rounded-2xl p-3 md:p-4 flex items-start gap-3 bg-[var(--cream-100)] border border-[var(--cream-300)]"
+                  className="rounded-2xl p-3 md:p-4 flex items-center gap-3 bg-[var(--cream-100)] border border-[var(--cream-300)]"
                 >
                   <div className="flex-1 min-w-0">
                     <p className="font-bold text-[var(--ink-900)] leading-tight truncate">
@@ -179,12 +189,21 @@ export default function RestockPage() {
                         {r.note}
                       </p>
                     )}
+                    {/* Kept small: only for a request made by mistake. */}
+                    <button
+                      onClick={() => cancel(r.id)}
+                      className="mt-1.5 text-xs text-[var(--ink-500)] underline hover:text-[var(--brand-700)]"
+                    >
+                      Cancel request
+                    </button>
                   </div>
+                  {/* Same Done button as the Bar / Kitchen screens. */}
                   <button
-                    onClick={() => cancel(r.id)}
-                    className="shrink-0 text-xs px-3 py-2 rounded-lg bg-white border border-[var(--ink-200)] text-[var(--ink-600)] hover:border-[var(--brand-400)] hover:text-[var(--brand-700)] font-bold"
+                    onClick={() => markDone(r.id)}
+                    className="shrink-0 text-white font-bold px-4 py-3 rounded-xl"
+                    style={{ background: 'linear-gradient(135deg, var(--jade-500), var(--jade-600))' }}
                   >
-                    Cancel
+                    Done ✓
                   </button>
                 </li>
               ))}
