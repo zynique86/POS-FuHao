@@ -13,6 +13,7 @@ import {
   requestRestock,
   listPendingRestock,
   cancelRestock,
+  fulfillRestock,
   fetchRestockItems,
   buildRestockEntries,
   requestEntryKey,
@@ -97,6 +98,15 @@ export default function RestockPage() {
   async function cancel(id: number) {
     if (!confirm('Cancel this restock request?')) return;
     await cancelRestock(id);
+    await loadPending(); // don't wait for the live update
+  }
+
+  // The batch arrived at the front counter: same as Done on the kitchen
+  // screen, so whoever sees it first can clear it.
+  async function markDone(id: number) {
+    const { data: userRes } = await supabase.auth.getUser();
+    await fulfillRestock(id, userRes?.user?.email ?? 'staff');
+    await loadPending(); // don't wait for the live update
   }
 
   function ageOf(iso: string): string {
@@ -180,12 +190,21 @@ export default function RestockPage() {
                       </p>
                     )}
                   </div>
-                  <button
-                    onClick={() => cancel(r.id)}
-                    className="shrink-0 text-xs px-3 py-2 rounded-lg bg-white border border-[var(--ink-200)] text-[var(--ink-600)] hover:border-[var(--brand-400)] hover:text-[var(--brand-700)] font-bold"
-                  >
-                    Cancel
-                  </button>
+                  <div className="shrink-0 flex flex-col items-stretch gap-2">
+                    <button
+                      onClick={() => markDone(r.id)}
+                      className="text-sm px-4 py-2.5 rounded-lg text-white font-bold"
+                      style={{ background: 'linear-gradient(135deg, var(--jade-500), var(--jade-600))' }}
+                    >
+                      Done ✓
+                    </button>
+                    <button
+                      onClick={() => cancel(r.id)}
+                      className="text-xs px-3 py-2 rounded-lg bg-white border border-[var(--ink-200)] text-[var(--ink-600)] hover:border-[var(--brand-400)] hover:text-[var(--brand-700)] font-bold"
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 </li>
               ))}
             </ul>
